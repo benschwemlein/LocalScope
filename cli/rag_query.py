@@ -121,7 +121,7 @@ def main():
         return
 
     print(f"\n=== RAG Results: {len(metas)} files ===\n")
-    for i, (meta, doc, score, dist) in enumerate(zip(metas, docs, scores, dists, strict=True), 1):
+    for i, (meta, doc, score) in enumerate(zip(metas, docs, scores, strict=True), 1):
         source = meta.get("source", "<unknown>")
         chunk  = meta.get("chunk_index", "?")
         print(f"[{i:02d}] {score:5.1f}%  {source}  (chunk {chunk})")

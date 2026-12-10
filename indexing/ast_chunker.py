@@ -48,7 +48,7 @@ class ASTChunker:
     def _check_astchunk(self) -> bool:
         """Check if astchunk library is available."""
         try:
-            import astchunk
+            import astchunk  # noqa: F401
             return True
         except ImportError:
             return False

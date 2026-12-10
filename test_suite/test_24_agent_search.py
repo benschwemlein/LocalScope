@@ -191,8 +191,8 @@ def test_trace_records_index_queries_and_every_tool_call(repo, monkeypatch):
     grep = next(e for e in run.trace if e.get("tool") == "grep")
     assert grep["files"] == ["src/FineService.java"] and grep["lines"] == 1
     assert sum(1 for e in run.trace if e["event"] == "model") == 4
-    assert any("INDEX (seed)" in l for l in lines)
-    assert any("read_file src/FineService.java lines 1-3 of 3" in l for l in lines)
+    assert any("INDEX (seed)" in line for line in lines)
+    assert any("read_file src/FineService.java lines 1-3 of 3" in line for line in lines)
 
 
 def test_submit_with_no_valid_paths_falls_back_to_files_read(repo, monkeypatch):

@@ -205,7 +205,7 @@ class Repo:
         lines = self.files[rel].splitlines()
         start = max(1, int(start_line or 1))
         chunk = lines[start - 1: start - 1 + READ_LINES]
-        body = "\n".join(f"{start + i}: {l[:LINE_CHARS]}" for i, l in enumerate(chunk))
+        body = "\n".join(f"{start + i}: {line[:LINE_CHARS]}" for i, line in enumerate(chunk))
         more = f"\n(file has {len(lines)} lines)" if start - 1 + READ_LINES < len(lines) else ""
         return f"{rel}\n{body}{more}"
 

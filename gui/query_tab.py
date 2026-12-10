@@ -403,9 +403,9 @@ class QueryTab(ttk.Frame):
         cancel_event = self._cancel_event
 
         def advance(step: int, label: str):
-            self.after(0, lambda s=step, l=label: (
+            self.after(0, lambda s=step, text=label: (
                 self.progress.configure(value=s),
-                self.status_label.configure(text=l),
+                self.status_label.configure(text=text),
             ))
 
         def on_token(token: str):
@@ -464,7 +464,7 @@ class QueryTab(ttk.Frame):
 
         self.last_results = [
             {"meta": meta, "distance": dist, "score": score}
-            for meta, dist, score in zip(metas, distances, scores)
+            for meta, dist, score in zip(metas, distances, scores, strict=True)
         ]
         self.last_index_dir = index_dir
         self.last_repo_root = repo_root

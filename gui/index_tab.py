@@ -7,7 +7,6 @@ from tkinter.scrolledtext import ScrolledText
 from config import DEFAULT_INDEX_DIR, DEFAULT_REPO_ROOT, DEFAULT_COLLECTION_NAME
 from indexing.incremental_indexer import index_repo_incremental
 from indexing.indexer import (
-    index_repo,
     CHARS_PER_CHUNK,
     CHUNK_OVERLAP,
     MAX_FILE_BYTES,

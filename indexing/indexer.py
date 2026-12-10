@@ -9,7 +9,6 @@ from collections.abc import Set
 import requests
 import chromadb
 from chromadb.config import Settings
-import chromadb.utils.embedding_functions as embedding_functions
 import time
 
 import config
@@ -126,7 +125,7 @@ def is_valid_chunk(chunk: str, max_length: int = 8000) -> tuple[bool, str]:
     
     printable_chars = sum(1 for c in chunk if c.isprintable() or c in '\n\t\r')
     if len(chunk) > 100 and printable_chars / len(chunk) < 0.7:
-        return False, f"low printable ratio"
+        return False, "low printable ratio"
     
     return True, "valid"
 
@@ -154,7 +153,7 @@ def embed_text_with_retry(text: str, max_retries: int = 2, retry_delay: float = 
                 if embedding:
                     return embedding
                 else:
-                    log(f"[embed] No embedding in response")
+                    log("[embed] No embedding in response")
                     return None
             
             elif resp.status_code == 500:
@@ -163,13 +162,13 @@ def embed_text_with_retry(text: str, max_retries: int = 2, retry_delay: float = 
                     error_msg = error_data.get('error', 'Unknown')
                     log(f"[embed] Server error (500): {error_msg}")
                 except (ValueError, AttributeError):
-                    log(f"[embed] Server error (500)")
+                    log("[embed] Server error (500)")
                 
                 log(f"[embed] Chunk size: {len(text)} chars")
                 log(f"[embed] Preview: {repr(text[:150])}")
                 
                 if attempt < max_retries:
-                    log(f"[embed] Error 500, retrying...")
+                    log("[embed] Error 500, retrying...")
                     time.sleep(retry_delay)
                     continue
                 else:
@@ -187,7 +186,7 @@ def embed_text_with_retry(text: str, max_retries: int = 2, retry_delay: float = 
         
         except requests.Timeout:
             if attempt < max_retries:
-                log(f"[embed] Timeout, retrying...")
+                log("[embed] Timeout, retrying...")
                 time.sleep(retry_delay)
                 continue
             else:

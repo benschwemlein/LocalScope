@@ -211,7 +211,7 @@ def index_repo_incremental(
     existing = collection.get(include=['metadatas'])
     indexed_files: dict[str, str] = {}
     chunk_ids: dict[str, list[str]] = {}
-    for chunk_id, meta in zip(existing['ids'], existing['metadatas'] or []):
+    for chunk_id, meta in zip(existing['ids'], existing['metadatas'] or [], strict=True):
         source = str((meta or {}).get('source') or "")
         file_hash = (meta or {}).get('file_hash')
         if source and file_hash:

@@ -46,7 +46,7 @@ def index(repo, tmp_path):
         inc.index_repo_incremental(str(repo), index_dir, "chunks", log=log.append, **kwargs)
         client = chromadb.PersistentClient(index_dir, Settings(anonymized_telemetry=False))
         got = client.get_collection("chunks").get(include=["documents", "metadatas"])
-        return log, {m["source"]: d for m, d in zip(got["metadatas"], got["documents"])}
+        return log, {m["source"]: d for m, d in zip(got["metadatas"], got["documents"], strict=True)}
 
     return run
 
