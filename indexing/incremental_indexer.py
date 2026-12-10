@@ -6,11 +6,12 @@ Uses thread pool for parallel file processing.
 import hashlib
 import os
 import time
-from collections.abc import Set
+from collections.abc import Callable, Set
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from threading import Lock
+from dataclasses import dataclass, field
 
 import chromadb
+from chromadb.api.types import Metadata
 from chromadb.config import Settings
 
 import config
@@ -25,6 +26,46 @@ from indexing.indexer import (
 )
 
 
+@dataclass(frozen=True)
+class RepoFile:
+    """A file on disk that belongs in the index."""
+    rel_path: str
+    full_path: str
+    content_hash: str
+
+
+@dataclass(frozen=True)
+class IndexPlan:
+    """What has to change for the index to match the repository."""
+    to_add: list[RepoFile]
+    to_update: list[RepoFile]
+    to_delete: list[str]
+
+    @property
+    def to_process(self) -> list[RepoFile]:
+        return self.to_add + self.to_update
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.to_add or self.to_update or self.to_delete)
+
+
+@dataclass(frozen=True)
+class Chunk:
+    id: str
+    document: str
+    metadata: Metadata
+
+
+@dataclass(frozen=True)
+class ChunkedFile:
+    """A file split into chunks, or the reason it could not be."""
+    rel_path: str
+    chunks: list[Chunk] = field(default_factory=list)
+    rejected: int = 0
+    error: str | None = None
+
+
 def get_file_hash(filepath: str) -> str:
     """Get SHA256 hash of file contents."""
     try:
@@ -32,6 +73,75 @@ def get_file_hash(filepath: str) -> str:
             return hashlib.sha256(f.read()).hexdigest()
     except:
         return ""
+
+
+def scan_repo(repo_root: str, index_exts: set[str], excluded_dirs: Set[str],
+              max_file_bytes: int) -> dict[str, RepoFile]:
+    """The indexable files under repo_root, by relative path."""
+    found: dict[str, RepoFile] = {}
+    for root, dirs, files in os.walk(repo_root):
+        dirs[:] = [d for d in dirs if d not in excluded_dirs]
+
+        for fname in files:
+            full_path = os.path.join(root, fname)
+            if not should_index_file(full_path, index_exts):
+                continue
+
+            try:
+                if os.path.getsize(full_path) > max_file_bytes:
+                    continue
+            except OSError:
+                continue
+
+            content_hash = get_file_hash(full_path)
+            if content_hash:
+                rel_path = os.path.relpath(full_path, repo_root)
+                found[rel_path] = RepoFile(rel_path, full_path, content_hash)
+    return found
+
+
+def plan_changes(current: dict[str, RepoFile], indexed: dict[str, str]) -> IndexPlan:
+    """Compare the files on disk with the hashes the index holds."""
+    return IndexPlan(
+        to_add=[f for f in current.values() if f.rel_path not in indexed],
+        to_update=[f for f in current.values()
+                   if f.rel_path in indexed and indexed[f.rel_path] != f.content_hash],
+        to_delete=[rel_path for rel_path in indexed if rel_path not in current],
+    )
+
+
+def chunk_file(file: RepoFile, chars_per_chunk: int, chunk_overlap: int,
+               use_ast_chunking: bool) -> ChunkedFile:
+    """Read and split one file. Runs in a worker thread."""
+    try:
+        with open(file.full_path, "r", encoding="utf8", errors="ignore") as f:
+            text = f.read()
+    except Exception as e:
+        return ChunkedFile(file.rel_path, error=f"Error reading: {e}")
+
+    if not text.strip():
+        return ChunkedFile(file.rel_path)
+
+    try:
+        if use_ast_chunking:
+            pieces = chunk_file_intelligently(text, file.full_path, chars_per_chunk, chunk_overlap)
+        else:
+            pieces = chunk_text(text, chars_per_chunk, chunk_overlap)
+    except Exception as e:
+        return ChunkedFile(file.rel_path, error=f"Chunking error: {e}")
+
+    chunks: list[Chunk] = []
+    for idx, piece in enumerate(pieces):
+        document = sanitize_chunk(f"// {file.rel_path}\n{piece}")
+        is_valid, _reason = is_valid_chunk(document)
+        if is_valid:
+            chunks.append(Chunk(
+                id=f"{file.rel_path}::chunk_{idx}",
+                document=document,
+                metadata={"source": file.rel_path, "chunk_index": idx, "file_hash": file.content_hash},
+            ))
+    return ChunkedFile(file.rel_path, chunks, rejected=len(pieces) - len(chunks))
+
 
 def index_repo_incremental(
     repo_root: str,
@@ -47,37 +157,37 @@ def index_repo_incremental(
     force_full_reindex: bool = False,
     num_workers: int = 2,  # 2 is safe with mxbai-embed-large; 4 deadlocks Ollama
     verbose: bool = False,  # NEW: Show individual file progress
-    progress_callback=None,  # Optional callable(files_done: int, files_total: int)
-    log=print,
-):
+    progress_callback: Callable[[int, int], None] | None = None,  # (files_done, files_total)
+    log: Callable[[str], object] = print,
+) -> None:
     """
     Index repository incrementally with parallel processing.
-    
+
     Args:
         num_workers: Number of parallel worker threads (default 4, max 16)
     """
     # Limit workers to reasonable range
     num_workers = max(1, min(num_workers, 16))
-    
+
     repo_root = os.path.abspath(repo_root)
     index_dir = index_dir or config.DEFAULT_INDEX_DIR
     collection_name = collection_name or config.DEFAULT_COLLECTION_NAME
     index_exts = index_exts or DEFAULT_INDEX_EXTS
     excluded_dirs = excluded_dirs or config.EXCLUDED_DIRS
-    
+
     start_time = time.time()
-    
+
     log(f"Incremental indexing: {repo_root}")
     log(f"Parallel workers: {num_workers}")
     log(f"Force full reindex: {force_full_reindex}")
-    
+
     client = chromadb.PersistentClient(
         path=index_dir,
         settings=Settings(anonymized_telemetry=False),
     )
-    
+
     embedding_function = make_embedding_function()
-    
+
     # Full reindex: delete and recreate
     if force_full_reindex:
         log("Performing FULL reindex...")
@@ -86,244 +196,121 @@ def index_repo_incremental(
             log(f"Deleted existing collection: {collection_name}")
         except:
             pass
-    
+
     # Get or create collection
     collection = client.get_or_create_collection(
         name=collection_name,
         metadata={"description": "Code and documentation chunks"},
         embedding_function=embedding_function,
     )
-    
-    # Get existing file hashes from metadata
+
+    # What the index holds now: each file's hash and the ids of its chunks
     log("Loading existing index state...")
-    existing_chunks = collection.get(include=['metadatas'])
-    
-    # Build map of file -> hash from existing chunks
-    existing_metadatas = existing_chunks['metadatas'] or []
+    existing = collection.get(include=['metadatas'])
     indexed_files: dict[str, str] = {}
-    for meta in existing_metadatas:
-        if meta:
-            source = meta.get('source')
-            stored_hash = meta.get('file_hash')
-            if source and stored_hash:
-                indexed_files[str(source)] = str(stored_hash)
-    
+    chunk_ids: dict[str, list[str]] = {}
+    for chunk_id, meta in zip(existing['ids'], existing['metadatas'] or []):
+        source = str((meta or {}).get('source') or "")
+        file_hash = (meta or {}).get('file_hash')
+        if source and file_hash:
+            indexed_files[source] = str(file_hash)
+        chunk_ids.setdefault(source, []).append(chunk_id)
+
     log(f"Found {len(indexed_files)} already-indexed files")
-    
-    # Scan repository for current files
-    current_files = {}
-    for root, dirs, files in os.walk(repo_root):
-        dirs[:] = [d for d in dirs if d not in excluded_dirs]
-        
-        for fname in files:
-            full_path = os.path.join(root, fname)
-            rel_path = os.path.relpath(full_path, repo_root)
-            
-            if not should_index_file(full_path, index_exts):
-                continue
-            
-            try:
-                if os.path.getsize(full_path) > max_file_bytes:
-                    continue
-            except OSError:
-                continue
-            
-            file_hash = get_file_hash(full_path)
-            if file_hash:
-                current_files[rel_path] = (full_path, file_hash)
-    
-    total_repo_files = len(current_files)
-    log(f"Found {total_repo_files} indexable files in repository")
-    
-    # Determine what needs to be done
-    files_to_add = []
-    files_to_update = []
-    files_to_delete = []
-    
-    for rel_path, (full_path, file_hash) in current_files.items():
-        if rel_path not in indexed_files:
-            files_to_add.append((rel_path, full_path, file_hash))
-        elif indexed_files[rel_path] != file_hash:
-            files_to_update.append((rel_path, full_path, file_hash))
-    
-    for rel_path in indexed_files:
-        if rel_path not in current_files:
-            files_to_delete.append(rel_path)
-    
+
+    current_files = scan_repo(repo_root, index_exts, excluded_dirs, max_file_bytes)
+    log(f"Found {len(current_files)} indexable files in repository")
+
+    plan = plan_changes(current_files, indexed_files)
+
     log("")
-    log(f"Files to add:    {len(files_to_add)}")
-    log(f"Files to update: {len(files_to_update)}")
-    log(f"Files to delete: {len(files_to_delete)}")
-    log(f"Files unchanged: {len(current_files) - len(files_to_add) - len(files_to_update)}")
-    
-    if not files_to_add and not files_to_update and not files_to_delete:
+    log(f"Files to add:    {len(plan.to_add)}")
+    log(f"Files to update: {len(plan.to_update)}")
+    log(f"Files to delete: {len(plan.to_delete)}")
+    log(f"Files unchanged: {len(current_files) - len(plan.to_process)}")
+
+    if plan.is_empty:
         log("")
         log("✓ Index is up to date! No changes needed.")
         return
-    
-    # Delete chunks from removed files
-    for rel_path in files_to_delete:
+
+    for rel_path in plan.to_delete:
         log(f"Removing: {rel_path}")
-        ids_to_delete = []
-        for chunk_id, meta in zip(existing_chunks['ids'], existing_metadatas):
-            if meta and meta.get('source') == rel_path:
-                ids_to_delete.append(chunk_id)
-        
-        if ids_to_delete:
-            collection.delete(ids=ids_to_delete)
-            log(f"  Deleted {len(ids_to_delete)} chunks")
-    
+        ids = chunk_ids.get(rel_path)
+        if ids:
+            collection.delete(ids=ids)
+            log(f"  Deleted {len(ids)} chunks")
+
     # Delete chunks from modified files (will re-add below)
-    for rel_path, full_path, file_hash in files_to_update:
-        log(f"Updating: {rel_path}")
-        ids_to_delete = []
-        for chunk_id, meta in zip(existing_chunks['ids'], existing_metadatas):
-            if meta and meta.get('source') == rel_path:
-                ids_to_delete.append(chunk_id)
-        
-        if ids_to_delete:
-            collection.delete(ids=ids_to_delete)
-            log(f"  Deleted {len(ids_to_delete)} old chunks")
-    
-    # Process new and updated files IN PARALLEL
-    files_to_process = files_to_add + files_to_update
-    
-    if not files_to_process:
+    for file in plan.to_update:
+        log(f"Updating: {file.rel_path}")
+        ids = chunk_ids.get(file.rel_path)
+        if ids:
+            collection.delete(ids=ids)
+            log(f"  Deleted {len(ids)} old chunks")
+
+    total = len(plan.to_process)
+    if not total:
         log("")
         log("DONE.")
         return
-    
+
     log("")
-    log(f"Processing {len(files_to_process)} files with {num_workers} workers...")
-    
-    # Thread-safe counters and locks
+    log(f"Processing {total} files with {num_workers} workers...")
+
     total_chunks_added = 0
     total_files_processed = 0
     total_failed = 0
-    stats_lock = Lock()
-    
-    # Worker function to process a single file
-    def process_file(file_info):
-        rel_path, full_path, file_hash = file_info
-        
-        try:
-            # Read file
-            with open(full_path, "r", encoding="utf8", errors="ignore") as f:
-                text = f.read()
-        except Exception as e:
-            return {
-                'success': False,
-                'rel_path': rel_path,
-                'error': f"Error reading: {e}",
-                'chunks': 0
-            }
-        
-        if not text.strip():
-            return {
-                'success': True,
-                'rel_path': rel_path,
-                'chunks': 0
-            }
-        
-        # Chunk the file
-        try:
-            if use_ast_chunking:
-                chunks = chunk_file_intelligently(text, full_path, chars_per_chunk, chunk_overlap)
-            else:
-                chunks = chunk_text(text, chars_per_chunk, chunk_overlap)
-        except Exception as e:
-            return {
-                'success': False,
-                'rel_path': rel_path,
-                'error': f"Chunking error: {e}",
-                'chunks': 0
-            }
-        
-        # Prepare chunks for batch insertion
-        chunk_data = []
-        failed_chunks = 0
-        
-        for idx, chunk in enumerate(chunks):
-            chunk = sanitize_chunk(f"// {rel_path}\n{chunk}")
-            is_valid, reason = is_valid_chunk(chunk)
-            if not is_valid:
-                failed_chunks += 1
+
+    # Files are read and split in parallel. Only this thread touches the
+    # collection and the counts.
+    with ThreadPoolExecutor(max_workers=num_workers) as executor:
+        futures = [
+            executor.submit(chunk_file, file, chars_per_chunk, chunk_overlap, use_ast_chunking)
+            for file in plan.to_process
+        ]
+
+        for future in as_completed(futures):
+            result = future.result()
+
+            if result.error is not None:
+                total_failed += 1
+                if verbose:
+                    log(f"✗ {result.rel_path}: {result.error}")
                 continue
 
-            chunk_data.append({
-                'id': f"{rel_path}::chunk_{idx}",
-                'document': chunk,
-                'metadata': {
-                    "source": rel_path,
-                    "chunk_index": idx,
-                    "file_hash": file_hash
-                }
-            })
-        
-        return {
-            'success': True,
-            'rel_path': rel_path,
-            'chunk_data': chunk_data,
-            'failed_chunks': failed_chunks,
-            'chunks': len(chunk_data)
-        }
-    
-    # Process files in parallel with thread pool
-    with ThreadPoolExecutor(max_workers=num_workers) as executor:
-        # Submit all files
-        future_to_file = {
-            executor.submit(process_file, file_info): file_info 
-            for file_info in files_to_process
-        }
-        
-        # Collect results as they complete
-        for future in as_completed(future_to_file):
-            result = future.result()
-            
-            if result['success']:
-                # Add chunks to collection (ChromaDB handles threading internally)
-                if result.get('chunk_data'):
-                    try:
-                        collection.add(
-                            ids=[c['id'] for c in result['chunk_data']],
-                            documents=[c['document'] for c in result['chunk_data']],
-                            metadatas=[c['metadata'] for c in result['chunk_data']],
-                        )
-                        
-                        with stats_lock:
-                            total_chunks_added += result['chunks']
-                            total_files_processed += 1
-                            total_failed += result.get('failed_chunks', 0)
-                            _done = total_files_processed
-
-                            if verbose:
-                                log(f"✓ {result['rel_path']}: {result['chunks']} chunks")
-                            elif total_files_processed % 10 == 0:
-                                log(f"Progress: {total_files_processed}/{len(files_to_process)} files, {total_chunks_added} chunks")
-
-                        if progress_callback:
-                            progress_callback(_done, len(files_to_process))
-                    except Exception as e:
-                        with stats_lock:
-                            total_failed += result['chunks']
-                        if verbose:
-                            log(f"✗ {result['rel_path']}: Failed to add chunks - {e}")
-                else:
-                    with stats_lock:
-                        total_files_processed += 1
-                        _done = total_files_processed
-                    if verbose:
-                        log(f"○ {result['rel_path']}: Empty/skipped")
-                    if progress_callback:
-                        progress_callback(_done, len(files_to_process))
-            else:
-                with stats_lock:
-                    total_failed += 1
+            if not result.chunks:
+                total_files_processed += 1
                 if verbose:
-                    log(f"✗ {result['rel_path']}: {result.get('error', 'Unknown error')}")
-    
+                    log(f"○ {result.rel_path}: Empty/skipped")
+                if progress_callback:
+                    progress_callback(total_files_processed, total)
+                continue
+
+            try:
+                collection.add(
+                    ids=[c.id for c in result.chunks],
+                    documents=[c.document for c in result.chunks],
+                    metadatas=[c.metadata for c in result.chunks],
+                )
+                total_chunks_added += len(result.chunks)
+                total_files_processed += 1
+                total_failed += result.rejected
+
+                if verbose:
+                    log(f"✓ {result.rel_path}: {len(result.chunks)} chunks")
+                elif total_files_processed % 10 == 0:
+                    log(f"Progress: {total_files_processed}/{total} files, {total_chunks_added} chunks")
+
+                if progress_callback:
+                    progress_callback(total_files_processed, total)
+            except Exception as e:
+                total_failed += len(result.chunks)
+                if verbose:
+                    log(f"✗ {result.rel_path}: Failed to add chunks - {e}")
+
     elapsed_time = time.time() - start_time
-    
+
     log("")
     log("DONE.")
     log(f"Files processed: {total_files_processed}")
