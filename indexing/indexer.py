@@ -4,6 +4,7 @@ Complete indexer with AST chunking and proper error handling.
 
 import os
 import re
+from collections.abc import Set
 import requests
 import chromadb
 from chromadb.config import Settings
@@ -237,7 +238,7 @@ def index_repo(
     index_dir: str | None = None,
     collection_name: str | None = None,
     index_exts: set[str] | None = None,
-    excluded_dirs: set[str] | None = None,
+    excluded_dirs: Set[str] | None = None,
     max_file_bytes: int = MAX_FILE_BYTES,
     chars_per_chunk: int = CHARS_PER_CHUNK,
     chunk_overlap: int = CHUNK_OVERLAP,
@@ -251,13 +252,7 @@ def index_repo(
     collection_name = collection_name or config.DEFAULT_COLLECTION_NAME
     index_exts = index_exts or DEFAULT_INDEX_EXTS
 
-    default_excluded = {
-        ".git", ".idea", ".vscode",
-        "node_modules",
-        "build", "dist", "out", "target", ".gradle",
-        ".venv", "venv", "__pycache__",
-    }
-    excluded_dirs = excluded_dirs or default_excluded
+    excluded_dirs = excluded_dirs or config.EXCLUDED_DIRS
 
     log(f"Indexing repo at {repo_root}")
     log(f"Using Chroma index directory: {index_dir}")

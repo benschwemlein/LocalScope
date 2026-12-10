@@ -35,10 +35,6 @@ import requests
 
 import config
 
-EXCLUDED_DIRS = {
-    ".git", ".idea", ".vscode", "node_modules", "build", "dist", "out",
-    "target", ".gradle", ".venv", "venv", "__pycache__",
-}
 MAX_FILE_BYTES = 500_000
 GREP_MAX_LINES = 40
 FIND_MAX = 50
@@ -155,7 +151,7 @@ class Repo:
         self.root = os.path.realpath(root)
         self.files: dict[str, str] = {}
         for dirpath, dirnames, filenames in os.walk(self.root):
-            dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_DIRS)
+            dirnames[:] = sorted(d for d in dirnames if d not in config.EXCLUDED_DIRS)
             for name in sorted(filenames):
                 full = os.path.join(dirpath, name)
                 try:

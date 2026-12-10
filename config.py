@@ -34,6 +34,15 @@ DEFAULT_COLLECTION_NAME = env(
     "repo_chunks"
 )
 
+# Directories that are never source code. The indexer and the search agent both
+# skip them, so the agent sees the same files the index holds.
+EXCLUDED_DIRS = frozenset({
+    ".git", ".idea", ".vscode",
+    "node_modules",
+    "build", "dist", "out", "target", ".gradle",
+    ".venv", "venv", "__pycache__",
+})
+
 # Query behavior defaults
 DEFAULT_TOP_K = int(env("LCQ_TOP_K", "16"))
 DEFAULT_MAX_DIRECT_EMBED_CHARS = int(

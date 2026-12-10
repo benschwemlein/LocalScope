@@ -3,13 +3,27 @@ Parallel incremental indexer - can update existing indexes without full rebuild.
 Uses thread pool for parallel file processing.
 """
 
-import os
 import hashlib
+import os
 import time
-from pathlib import Path
+from collections.abc import Set
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Lock
-import queue
+
+import chromadb
+from chromadb.config import Settings
+
+import config
+from indexing.ast_chunker import chunk_text
+from indexing.embedding import make_embedding_function
+from indexing.indexer import (
+    DEFAULT_INDEX_EXTS,
+    chunk_file_intelligently,
+    is_valid_chunk,
+    sanitize_chunk,
+    should_index_file,
+)
+
 
 def get_file_hash(filepath: str) -> str:
     """Get SHA256 hash of file contents."""
@@ -24,7 +38,7 @@ def index_repo_incremental(
     index_dir: str | None = None,
     collection_name: str | None = None,
     index_exts: set[str] | None = None,
-    excluded_dirs: set[str] | None = None,
+    excluded_dirs: Set[str] | None = None,
     max_file_bytes: int = 500_000,
     chars_per_chunk: int = 800,  # 800 outperforms 1200 in semantic eval
     chunk_overlap: int = 200,
@@ -42,26 +56,14 @@ def index_repo_incremental(
     Args:
         num_workers: Number of parallel worker threads (default 4, max 16)
     """
-    import chromadb
-    from chromadb.config import Settings
-    import chromadb.utils.embedding_functions as embedding_functions
-    import config
-    from indexing.ast_chunker import chunk_code_intelligently, chunk_text
-    
     # Limit workers to reasonable range
     num_workers = max(1, min(num_workers, 16))
     
     repo_root = os.path.abspath(repo_root)
     index_dir = index_dir or config.DEFAULT_INDEX_DIR
     collection_name = collection_name or config.DEFAULT_COLLECTION_NAME
-    from indexing.indexer import DEFAULT_INDEX_EXTS
     index_exts = index_exts or DEFAULT_INDEX_EXTS
-    excluded_dirs = excluded_dirs or {
-        ".git", ".idea", ".vscode",
-        "node_modules",
-        "build", "dist", "out", "target", ".gradle",
-        ".venv", "venv", "__pycache__",
-    }
+    excluded_dirs = excluded_dirs or config.EXCLUDED_DIRS
     
     start_time = time.time()
     
@@ -74,7 +76,6 @@ def index_repo_incremental(
         settings=Settings(anonymized_telemetry=False),
     )
     
-    from indexing.embedding import make_embedding_function
     embedding_function = make_embedding_function()
     
     # Full reindex: delete and recreate
@@ -329,70 +330,3 @@ def index_repo_incremental(
     log(f"Chunks added: {total_chunks_added}")
     log(f"Chunks failed: {total_failed}")
     log(f"Time elapsed: {elapsed_time:.1f} seconds ({elapsed_time/60:.1f} minutes)")
-
-
-# Helper functions (copy from original indexer.py)
-
-def sanitize_chunk(chunk: str) -> str:
-    """Sanitize chunk to improve embedding success."""
-    import re
-    chunk = chunk.replace('\x00', '')
-    chunk = ''.join(char for char in chunk if ord(char) >= 32 or char in '\n\t\r')
-    chunk = re.sub(r'\n{4,}', '\n\n\n', chunk)
-    return chunk.strip()
-
-def is_valid_chunk(chunk: str, max_length: int = 8000) -> tuple[bool, str]:
-    """Validate if chunk is suitable for embedding."""
-    if not chunk or not chunk.strip():
-        return False, "empty chunk"
-    
-    if len(chunk) > max_length:
-        return False, f"chunk too long ({len(chunk)} > {max_length})"
-    
-    null_bytes = chunk.count('\x00')
-    if null_bytes > 10:
-        return False, f"contains {null_bytes} null bytes"
-    
-    printable_chars = sum(1 for c in chunk if c.isprintable() or c in '\n\t\r')
-    if len(chunk) > 100 and printable_chars / len(chunk) < 0.7:
-        return False, f"low printable ratio"
-    
-    return True, "valid"
-
-def should_index_file(path: str, index_exts: set[str]) -> bool:
-    """Check if file should be indexed."""
-    _, ext = os.path.splitext(path)
-    return ext.lower() in index_exts
-
-def is_code_file(path: str) -> bool:
-    """Check if file should use AST chunking."""
-    CODE_FILE_EXTS = {
-        ".py", ".pyi", ".java", ".cs", ".csx",
-        ".js", ".jsx", ".ts", ".tsx",
-        ".go", ".rs", ".cpp", ".cc", ".cxx", ".c",
-    }
-    _, ext = os.path.splitext(path)
-    return ext.lower() in CODE_FILE_EXTS
-
-def chunk_file_intelligently(text: str, file_path: str, chars_per_chunk: int, chunk_overlap: int) -> list[str]:
-    """Chunk file using appropriate strategy."""
-    from indexing.ast_chunker import chunk_code_intelligently, chunk_text
-    
-    if is_code_file(file_path):
-        try:
-            chunks = chunk_code_intelligently(text, file_path, max_chunk_size=chars_per_chunk, chunk_overlap=chunk_overlap)
-            
-            # Split oversized chunks
-            final_chunks = []
-            for i, chunk in enumerate(chunks):
-                if len(chunk) > chars_per_chunk:
-                    split_chunks = chunk_text(chunk, chars_per_chunk, chunk_overlap)
-                    final_chunks.extend(split_chunks)
-                else:
-                    final_chunks.append(chunk)
-            
-            return final_chunks
-        except Exception:
-            return chunk_text(text, chars_per_chunk, chunk_overlap)
-    else:
-        return chunk_text(text, chars_per_chunk, chunk_overlap)
