@@ -11,6 +11,7 @@ from typing import Any, Callable
 import requests
 
 import config  # note: import module, not constants
+from errors import NoResultsError
 
 LogFn = Callable[[str], Any]
 
@@ -83,7 +84,7 @@ def retrieve_chunks(
 
     if not docs:
         log("[query_engine] No relevant snippets found in the index.")
-        raise RuntimeError("No relevant snippets found in the index.")
+        raise NoResultsError("No relevant snippets found in the index.")
 
     if rerank:
         from querying.reranker import score_pairs

@@ -32,7 +32,7 @@ package = false
 
 [tool.mypy]
 python_version = "3.11"
-files = ["app.py", "config.py", "settings_defaults.py", "settings_store.py",
+files = ["app.py", "config.py", "errors.py", "settings_defaults.py", "settings_store.py",
          "cli", "gui", "indexing", "ollama_manager", "querying"]
 check_untyped_defs = true
 warn_unused_ignores = true

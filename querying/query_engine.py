@@ -8,6 +8,7 @@ import chromadb
 from chromadb.config import Settings
 
 import config  # note: import module, not constants
+from errors import EmbeddingError, IndexUnavailableError, QueryCancelledError
 from querying import agent_answer
 from querying.retrieval import LogFn, embed_text, retrieve_chunks
 
@@ -124,6 +125,11 @@ def _chat_with_context(
     return "".join(full_text)
 
 
+def _check_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise QueryCancelledError("Cancelled.")
+
+
 def _compute_relative_scores(distances: list[float]) -> list[float]:
     if not distances:
         return []
@@ -174,7 +180,7 @@ def run_query(
 
         collections = client.list_collections()
         if not collections:
-            raise RuntimeError(
+            raise IndexUnavailableError(
                 "No collections found in this index directory. "
                 "You may need to build an index first."
             )
@@ -192,15 +198,12 @@ def run_query(
         collection = client.get_collection(collections[0].name)
 
     except Exception as e:
-        raise RuntimeError(f"Could not open collection from index directory: {e}") from e
+        raise IndexUnavailableError(f"Could not open collection from index directory: {e}") from e
 
     log(f"[query_engine] Using index directory: {index_dir}")
     log(f"[query_engine] Using embed model: {config.EMBED_MODEL}")
     log(f"[query_engine] Using chat model: {config.CHAT_MODEL}")
     log(f"[query_engine] Using Ollama URL: {config.OLLAMA_URL}")
-
-    def _cancelled():
-        return cancel_event is not None and cancel_event.is_set()
 
     def _step(n: int, label: str):
         if step_callback:
@@ -208,14 +211,12 @@ def run_query(
 
     query_for_embedding = bug
     if len(bug) > max_chars:
-        if _cancelled():
-            raise RuntimeError("Cancelled.")
+        _check_cancelled(cancel_event)
         log(f"[query_engine] Bug text is {len(bug)} chars, summarizing before embedding...")
         _step(1, "Summarizing...")
         query_for_embedding = _summarize_query(bug, summarizer_template, log)
 
-    if _cancelled():
-        raise RuntimeError("Cancelled.")
+    _check_cancelled(cancel_event)
 
     if config.ANSWER_MODE == "agent":
         if repo_root and os.path.isdir(repo_root):
@@ -237,7 +238,7 @@ def run_query(
     log("[query_engine] Embedding query text...")
     q_embedding = embed_text(to_embed, log)
     if q_embedding is None:
-        raise RuntimeError("Failed to obtain embedding from Ollama.")
+        raise EmbeddingError("Failed to obtain embedding from Ollama.")
 
     _step(2, "Searching index...")
     log(f"[query_engine] Querying index for top {top_k} snippets...")
@@ -268,8 +269,7 @@ def run_query(
 
     _step(3, "Searching index...")
 
-    if _cancelled():
-        raise RuntimeError("Cancelled.")
+    _check_cancelled(cancel_event)
 
     _step(3, "Generating answer...")
     log("")
@@ -319,8 +319,7 @@ def _agent_answer(bug, question, collection, repo_root, chat_template, log,
         f"{n_index} time{'' if n_index == 1 else 's'} ({index_seed} seed, {index_tool} semantic_search); "
         + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 
-    if cancel_event is not None and cancel_event.is_set():
-        raise RuntimeError("Cancelled.")
+    _check_cancelled(cancel_event)
     if not run.files:
         log("[query_engine] Agent found no files; answering from index snippets instead.")
         return None
