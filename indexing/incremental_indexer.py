@@ -98,13 +98,14 @@ def index_repo_incremental(
     existing_chunks = collection.get(include=['metadatas'])
     
     # Build map of file -> hash from existing chunks
-    indexed_files = {}
-    for meta in existing_chunks.get('metadatas', []):
+    existing_metadatas = existing_chunks['metadatas'] or []
+    indexed_files: dict[str, str] = {}
+    for meta in existing_metadatas:
         if meta:
             source = meta.get('source')
-            file_hash = meta.get('file_hash')
-            if source and file_hash:
-                indexed_files[source] = file_hash
+            stored_hash = meta.get('file_hash')
+            if source and stored_hash:
+                indexed_files[str(source)] = str(stored_hash)
     
     log(f"Found {len(indexed_files)} already-indexed files")
     
@@ -163,7 +164,7 @@ def index_repo_incremental(
     for rel_path in files_to_delete:
         log(f"Removing: {rel_path}")
         ids_to_delete = []
-        for chunk_id, meta in zip(existing_chunks['ids'], existing_chunks['metadatas']):
+        for chunk_id, meta in zip(existing_chunks['ids'], existing_metadatas):
             if meta and meta.get('source') == rel_path:
                 ids_to_delete.append(chunk_id)
         
@@ -175,7 +176,7 @@ def index_repo_incremental(
     for rel_path, full_path, file_hash in files_to_update:
         log(f"Updating: {rel_path}")
         ids_to_delete = []
-        for chunk_id, meta in zip(existing_chunks['ids'], existing_chunks['metadatas']):
+        for chunk_id, meta in zip(existing_chunks['ids'], existing_metadatas):
             if meta and meta.get('source') == rel_path:
                 ids_to_delete.append(chunk_id)
         

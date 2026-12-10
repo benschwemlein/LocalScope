@@ -29,3 +29,21 @@ dev = [
 # to install into site-packages.
 [tool.uv]
 package = false
+
+[tool.mypy]
+python_version = "3.11"
+files = ["app.py", "config.py", "settings_defaults.py", "settings_store.py",
+         "cli", "gui", "indexing", "ollama_manager", "querying"]
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = "gui.*"
+check_untyped_defs = false
+disable_error_code = ["annotation-unchecked", "misc"]
+
+# Optional, untyped, and imported only when used.
+[[tool.mypy.overrides]]
+module = ["astchunk.*", "sentence_transformers.*"]
+ignore_missing_imports = true

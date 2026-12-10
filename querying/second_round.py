@@ -213,7 +213,7 @@ def second_round(collection, question: str, round1: list[tuple], top_k: int,
     by_source = {r[1].get("source", ""): r for r in round1}
     missing = [s for s in order if s not in by_source]
     if missing:
-        best_ids = [max(file_chunks[s], key=file_chunks[s].get) for s in missing]
+        best_ids = [max(hits, key=hits.__getitem__) for hits in (file_chunks[s] for s in missing)]
         got = collection.get(ids=best_ids, include=["documents", "metadatas"])
         for doc, meta in zip(got["documents"], got["metadatas"]):
             by_source[meta.get("source", "")] = (doc, meta, 0.0)

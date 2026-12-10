@@ -138,7 +138,7 @@ def _chat_with_context(
         return data["message"]["content"].strip()
 
     # Streaming: yield tokens to callback, check cancel between each
-    full_text = []
+    full_text: list[str] = []
     try:
         for line in resp.iter_lines():
             if cancel_event and cancel_event.is_set():

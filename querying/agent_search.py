@@ -29,7 +29,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Any, Callable
 
 import requests
 
@@ -46,7 +46,7 @@ READ_LINES = 150
 LINE_CHARS = 200
 MAX_REPLY_TOKENS = 1024
 
-TOOLS = [
+TOOLS: list[dict[str, Any]] = [
     {"type": "function", "function": {
         "name": "grep",
         "description": "Search file contents for a regular expression (case-insensitive). "
@@ -81,7 +81,7 @@ TOOLS = [
     }},
 ]
 
-SEMANTIC_TOOL = {"type": "function", "function": {
+SEMANTIC_TOOL: dict[str, Any] = {"type": "function", "function": {
     "name": "semantic_search",
     "description": "Find files whose code is closest in meaning to a natural-language "
                    "description, even when they share no words with it. Returns up to "
@@ -244,6 +244,7 @@ def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
             log(f"[agent]           {d}")
 
     def index_query(query: str, source: str, step: int) -> list[tuple[str, str]]:
+        assert semantic is not None, "only called when there is an index to query"
         t0 = time.monotonic()
         hits = semantic(query)
         paths = [p for p, _ in hits]

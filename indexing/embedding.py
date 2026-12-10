@@ -26,7 +26,7 @@ class _PrefixedOllamaEmbeddingFunction(embedding_functions.OllamaEmbeddingFuncti
 
 
 def make_embedding_function():
-    kwargs = {"url": config.OLLAMA_URL, "model_name": config.EMBED_MODEL}
+    url, model = config.OLLAMA_URL, config.EMBED_MODEL
     if config.EMBED_DOC_PREFIX:
-        return _PrefixedOllamaEmbeddingFunction(config.EMBED_DOC_PREFIX, **kwargs)
-    return embedding_functions.OllamaEmbeddingFunction(**kwargs)
+        return _PrefixedOllamaEmbeddingFunction(config.EMBED_DOC_PREFIX, url=url, model_name=model)
+    return embedding_functions.OllamaEmbeddingFunction(url=url, model_name=model)
