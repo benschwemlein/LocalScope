@@ -110,13 +110,19 @@ You are given candidate files from a semantic index of the codebase. They are
 usually right. Work efficiently:
 1. Read the top two or three candidates.
 2. If they answer the question, add the files they directly depend on or that
-   call them (use grep for the names you just read), then call submit.
+   call them ({connect_hint}), then call submit.
 3. Only search more widely (grep, find_files, semantic_search) if the
    candidates are clearly off topic or leave an obvious gap, such as the
    other side of an API call.
 Do not re-verify every candidate. Call submit with exactly {top_k} distinct
 file paths relative to the repository root, most relevant first, keeping
 unverified candidates at the end to fill the list."""
+
+# Appended to either prompt when the agent has the graph tools.
+GRAPH_HINT = """
+You also have callers, dependencies and implementations, which look up how
+files connect from a prebuilt code graph. Prefer them to grep when you want
+the files that call, are called by or implement a file you have found."""
 
 
 class Repo:
@@ -223,13 +229,15 @@ def _format_hits(hits: list[tuple[str, str]]) -> str:
 def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
               max_steps: int = 25, think: bool | None = False,
               semantic: SemanticSearch | None = None, seed: bool | str = False,
-              log=print) -> AgentRun:
+              graph=None, log=print) -> AgentRun:
     """Let `model` search `repo` for files relevant to `question`.
 
     With `semantic`, the agent also has a semantic_search tool. `seed` puts
     the index's top files for the question in the first message: True (or
     "verify") frames them as a starting point to check; "trust" frames them
     as the likely answer and tells the agent to confirm and fill gaps only.
+    With `graph` (a graph.agent_tools.CodeGraph), the agent also gets the
+    callers, dependencies and implementations lookups.
     """
     run = AgentRun()
     read_order: list[str] = []
@@ -254,13 +262,20 @@ def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
         return hits
 
     tools = TOOLS + [SEMANTIC_TOOL] if semantic else TOOLS
+    if graph is not None:
+        from graph.agent_tools import GRAPH_TOOLS
+        tools = tools + GRAPH_TOOLS
     hint = ", semantic_search to find code by meaning" if semantic else ""
     user = question
     system = SYSTEM_PROMPT.format(top_k=top_k, semantic_hint=hint)
     log(f"[agent] model {model}; tools: {', '.join(t['function']['name'] for t in tools)}; "
         f"seed: {seed or 'none'}; up to {max_steps} steps")
     if semantic and seed == "trust":
-        system = TRUST_SYSTEM_PROMPT.format(top_k=top_k)
+        connect = ("use callers and dependencies on the files you just read"
+                   if graph is not None else "use grep for the names you just read")
+        system = TRUST_SYSTEM_PROMPT.format(top_k=top_k, connect_hint=connect)
+    if graph is not None:
+        system += GRAPH_HINT
         user = (f"{question}\n\nCandidate files from the semantic index, most likely "
                 "first:\n" + _format_hits(index_query(question, "seed", 0)))
     elif semantic and seed:
@@ -363,21 +378,38 @@ def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
                     summary = f"  find_files \"{_short(needle)}\" -> {len(found)} paths"
                     event = {"tool": "find_files", "name": needle, "files": found}
                     details = found[:10] + ([f"... {len(found) - 10} more"] if len(found) > 10 else [])
+                elif name in ("callers", "dependencies", "implementations") and graph is not None:
+                    path = args.get("path", "")
+                    rel = repo.resolve(path) or str(path)
+                    found = getattr(graph, name)(rel)
+                    result = graph.format(rel, name, found)
+                    files = list(found)
+                    summary = f"  {name} {rel} -> {len(files)} files"
+                    event = {"tool": name, "path": rel, "files": files}
+                    details = files[:10] + ([f"... {len(files) - 10} more"] if len(files) > 10 else [])
                 elif name == "semantic_search" and semantic:
                     result = _format_hits(index_query(str(args.get("query", "")), "tool", step + 1))
                 elif name == "read_file":
                     path, first = args.get("path", ""), args.get("start_line", 1)
                     result = repo.read_file(path, first)
                     rel = repo.resolve(path)
+                    footer = ""
                     if rel and rel not in read_order:
                         read_order.append(rel)
+                        # First read of a file: attach its graph neighbours,
+                        # so the connections are in view without a lookup.
+                        if graph is not None:
+                            footer = graph.footer(rel)
+                            if footer:
+                                result += "\n\n" + footer
                     if rel:
                         total = len(repo.files[rel].splitlines())
                         f0 = max(1, int(first or 1))
                         summary = f"  read_file {rel} lines {f0}-{min(total, f0 + READ_LINES - 1)} of {total}"
                     else:
                         summary = f"  read_file {path} -> no such file"
-                    event = {"tool": "read_file", "path": rel or path, "start_line": first, "found": bool(rel)}
+                    event = {"tool": "read_file", "path": rel or path, "start_line": first, "found": bool(rel),
+                             "graph_footer": bool(footer)}
                 else:
                     result = f"unknown tool: {name}"
                     summary = f"  {name} -> unknown tool"
