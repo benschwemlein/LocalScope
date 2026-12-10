@@ -88,7 +88,7 @@ def retrieve_sources(index_dir: str, questions: list[dict],
     import chromadb
     from chromadb.config import Settings
 
-    from querying.query_engine import _embed_text, retrieve_chunks
+    from querying.retrieval import embed_text, retrieve_chunks
 
     client = chromadb.PersistentClient(
         path=index_dir, settings=Settings(anonymized_telemetry=False)
@@ -97,7 +97,7 @@ def retrieve_sources(index_dir: str, questions: list[dict],
 
     results = {}
     for q in questions:
-        embedding = _embed_text(query_prefix + q["question"], lambda _: None)
+        embedding = embed_text(query_prefix + q["question"], lambda _: None)
         assert embedding is not None, f"{q['id']}: embedding failed"
 
         _, metas, _ = retrieve_chunks(

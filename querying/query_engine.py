@@ -1,53 +1,15 @@
 import os
 import json
 import threading
-import time
-from typing import Callable, Any
+from typing import Callable
 
 import requests
 import chromadb
 from chromadb.config import Settings
-import chromadb.utils.embedding_functions as embedding_functions
 
 import config  # note: import module, not constants
-
-LogFn = Callable[[str], Any]
-
-
-def _embed_text(text: str, log: LogFn) -> list[float] | None:
-    # /api/embed with truncate, not the older /api/embeddings: the older
-    # endpoint fails outright when the text exceeds the model's context
-    # (about 2000 characters for mxbai-embed-large), which a pasted bug
-    # report easily does. Both return the same normalised vector otherwise.
-    url = f"{config.OLLAMA_URL.rstrip('/')}/api/embed"
-    payload = {"model": config.EMBED_MODEL, "input": text, "truncate": True}
-
-    try:
-        resp = requests.post(url, json=payload)
-    except requests.RequestException as e:
-        log(f"[embed_text] Error calling Ollama: {e}")
-        return None
-
-    if not resp.ok:
-        log(f"[embed_text] Ollama returned {resp.status_code}")
-        try:
-            log(f"[embed_text] Body (first 400 chars): {resp.text[:400]!r}")
-        except Exception:
-            pass
-        return None
-
-    try:
-        data = resp.json()
-    except ValueError as e:
-        log(f"[embed_text] Could not parse JSON from Ollama: {e}")
-        return None
-
-    embeddings = data.get("embeddings") or []
-    if not embeddings:
-        log(f"[embed_text] No 'embeddings' field in response: {data}")
-        return None
-
-    return embeddings[0]
+from querying import agent_answer
+from querying.retrieval import LogFn, embed_text, retrieve_chunks
 
 
 def _summarize_query(long_text: str, template: str, log: LogFn) -> str:
@@ -183,81 +145,6 @@ def _compute_relative_scores(distances: list[float]) -> list[float]:
     return scores
 
 
-def retrieve_chunks(
-    collection,
-    question: str,
-    q_embedding: list[float],
-    top_k: int,
-    log: LogFn = print,
-) -> tuple[list[str], list[dict], list[float]]:
-    """
-    The retrieval stage of run_query: at most top_k chunks, one per file.
-
-    Returns (docs, metas, distances), best first. Distances are always
-    lower-is-better. Without reranking they are the embedding distances; with
-    reranking they are negated cross-encoder scores, and with a second round
-    they are fused rank positions, so callers ranking or normalising by
-    distance behave the same in every case.
-    """
-    rerank = config.RERANK_ENABLED
-    # Fetch more candidates than top_k so deduplication still yields top_k
-    # files; reranking fetches wider still so it has something to reorder.
-    pool = max(top_k * 3, config.RERANK_POOL) if rerank else top_k * 3
-
-    res = collection.query(
-        query_embeddings=[q_embedding],
-        n_results=pool,
-        include=["documents", "metadatas", "distances"],
-    )
-    docs = (res.get("documents") or [[]])[0]
-    metas = (res.get("metadatas") or [[]])[0]
-    dists = (res.get("distances") or [[]])[0]
-
-    if not docs:
-        log("[query_engine] No relevant snippets found in the index.")
-        raise RuntimeError("No relevant snippets found in the index.")
-
-    if rerank:
-        from querying.reranker import score_pairs
-
-        start = time.monotonic()
-        scores = score_pairs(question, docs)
-        order = sorted(range(len(docs)), key=lambda i: scores[i], reverse=True)
-        docs = [docs[i] for i in order]
-        metas = [metas[i] for i in order]
-        dists = [-scores[i] for i in order]
-        log(f"[query_engine] Reranked {len(scores)} chunks with "
-            f"{config.RERANK_MODEL} in {time.monotonic() - start:.2f}s")
-
-    # Deduplicate by source file — keep only the best-scoring chunk per file.
-    # This prevents one large file from flooding all top-k slots.
-    seen_sources: set[str] = set()
-    deduped: list[tuple] = []
-    for doc, meta, dist in zip(docs, metas, dists):
-        source = meta.get("source", "")
-        if source not in seen_sources:
-            seen_sources.add(source)
-            deduped.append((doc, meta, dist))
-        if len(deduped) == top_k:
-            break
-
-    if config.SECOND_ROUND != "off":
-        from querying.second_round import second_round
-
-        start = time.monotonic()
-        deduped, terms = second_round(
-            collection, question, deduped, top_k, config.SECOND_ROUND, log
-        )
-        log(f"[query_engine] Second round ({config.SECOND_ROUND}) searched "
-            f"{terms} in {time.monotonic() - start:.2f}s")
-
-    return (
-        [r[0] for r in deduped],
-        [r[1] for r in deduped],
-        [r[2] for r in deduped],
-    )
-
-
 def run_query(
     bug_text: str,
     index_dir: str | None = None,
@@ -341,14 +228,14 @@ def run_query(
                 "answering from index snippets instead.")
 
     _step(1 if len(bug) <= max_chars else 2, "Embedding...")
-    embed_text = query_for_embedding
+    to_embed = query_for_embedding
     if config.HYDE_MODE != "off":
         from querying.hyde import text_to_embed
 
         log(f"[query_engine] HyDE ({config.HYDE_MODE}): writing a hypothetical snippet...")
-        embed_text = text_to_embed(query_for_embedding, log=log)
+        to_embed = text_to_embed(query_for_embedding, log=log)
     log("[query_engine] Embedding query text...")
-    q_embedding = _embed_text(embed_text, log)
+    q_embedding = embed_text(to_embed, log)
     if q_embedding is None:
         raise RuntimeError("Failed to obtain embedding from Ollama.")
 
@@ -414,12 +301,10 @@ def _agent_answer(bug, question, collection, repo_root, chat_template, log,
     snippets. Files are listed in the agent's order; there is no similarity
     score, so scores are None.
     """
-    from querying.agent_answer import find_files, whole_files
-
     step(2, "Searching (agent)...")
     log(f"[query_engine] Agent search with {config.AGENT_MODEL or config.CHAT_MODEL} "
         f"in {repo_root} ...")
-    run = find_files(question, collection, repo_root, log)
+    run = agent_answer.find_files(question, collection, repo_root, log)
     log(f"[query_engine] Agent chose {len(run.files)} files in {run.seconds:.0f}s, "
         f"{run.tool_calls} tool calls{' (no submit, used files it read)' if run.fallback else ''}.")
     counts: dict[str, int] = {}
@@ -440,7 +325,7 @@ def _agent_answer(bug, question, collection, repo_root, chat_template, log,
         log("[query_engine] Agent found no files; answering from index snippets instead.")
         return None
 
-    docs, metas, skipped = whole_files(repo_root, run.files, config.AGENT_CONTEXT_CHARS)
+    docs, metas, skipped = agent_answer.whole_files(repo_root, run.files, config.AGENT_CONTEXT_CHARS)
     log("Answering from whole files:")
     for idx, meta in enumerate(metas, start=1):
         log(f"  [{idx:02d}] {meta['source']}")

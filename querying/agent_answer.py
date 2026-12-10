@@ -15,12 +15,10 @@ On the private benchmark corpus this scored 0.88 answer accuracy against
 """
 
 import os
-from typing import Callable
 
 import config
 from querying.agent_search import AgentRun, Repo, SemanticSearch, run_agent
-
-LogFn = Callable[[str], object]
+from querying.retrieval import LogFn, embed_text, retrieve_chunks
 
 
 def _preview(chunk: str) -> str:
@@ -34,10 +32,8 @@ def _preview(chunk: str) -> str:
 
 def index_search(collection, top_k: int = 10) -> SemanticSearch:
     """semantic(query) -> [(path, preview)] from the index, as run_query retrieves."""
-    from querying.query_engine import _embed_text, retrieve_chunks
-
     def semantic(query: str) -> list[tuple[str, str]]:
-        embedding = _embed_text(query, lambda _: None)
+        embedding = embed_text(query, lambda _: None)
         if embedding is None:
             return []
         docs, metas, _ = retrieve_chunks(collection, query, embedding, top_k, log=lambda _: None)

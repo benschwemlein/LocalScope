@@ -53,9 +53,9 @@ ARMS = [("question (baseline)", "off"), ("snippet only", "doc"), ("question + sn
 
 
 def _retrieve(collection, question: str, text: str) -> list[str]:
-    from querying.query_engine import _embed_text, retrieve_chunks
+    from querying.retrieval import embed_text, retrieve_chunks
 
-    embedding = _embed_text(text, lambda _: None)
+    embedding = embed_text(text, lambda _: None)
     assert embedding is not None, "embedding failed"
     _, metas, _ = retrieve_chunks(collection, question, embedding, TOP_K, log=lambda _: None)
     return [m.get("source", "") for m in metas]

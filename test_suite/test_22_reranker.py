@@ -9,7 +9,7 @@ import pytest
 
 import config
 from querying import reranker
-from querying.query_engine import retrieve_chunks
+from querying.retrieval import retrieve_chunks
 
 
 class FakeCollection:

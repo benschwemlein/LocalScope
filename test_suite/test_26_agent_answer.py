@@ -65,7 +65,7 @@ def engine(monkeypatch):
 
     monkeypatch.setattr(qe, "_chat_with_context", chat)
     # The snippet path, used only when the agent path can't run.
-    monkeypatch.setattr(qe, "_embed_text", lambda text, log: [0.1, 0.2])
+    monkeypatch.setattr(qe, "embed_text", lambda text, log: [0.1, 0.2])
     monkeypatch.setattr(qe, "retrieve_chunks",
                         lambda c, q, e, k, log: (["snippet"], [{"source": "src/Small.java"}], [0.3]))
     return seen
