@@ -159,7 +159,7 @@ def embed_text_with_retry(text: str, max_retries: int = 2, retry_delay: float = 
                     error_data = resp.json()
                     error_msg = error_data.get('error', 'Unknown')
                     log(f"[embed] Server error (500): {error_msg}")
-                except:
+                except (ValueError, AttributeError):
                     log(f"[embed] Server error (500)")
                 
                 log(f"[embed] Chunk size: {len(text)} chars")

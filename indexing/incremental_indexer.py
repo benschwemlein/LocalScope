@@ -72,7 +72,7 @@ def get_file_hash(filepath: str) -> str:
     try:
         with open(filepath, 'rb') as f:
             return hashlib.sha256(f.read()).hexdigest()
-    except:
+    except OSError:
         return ""
 
 
@@ -195,7 +195,7 @@ def index_repo_incremental(
         try:
             client.delete_collection(collection_name)
             log(f"Deleted existing collection: {collection_name}")
-        except:
+        except Exception:  # there may be no such collection yet
             pass
 
     # Get or create collection

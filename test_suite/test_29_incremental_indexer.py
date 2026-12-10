@@ -111,3 +111,16 @@ def test_unreadable_file_reports_the_reason(repo):
     result = inc.chunk_file(RepoFile("absent", str(repo / "absent"), "h"), 800, 200, True)
     assert result.chunks == []
     assert result.error.startswith("Error reading:")
+
+
+def test_file_that_cannot_be_read_has_no_hash(tmp_path):
+    assert inc.get_file_hash(str(tmp_path / "absent")) == ""
+
+
+def test_interrupting_a_scan_stops_it(repo, monkeypatch):
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(inc.hashlib, "sha256", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        inc.scan_repo(str(repo), {".java"}, set(), 500_000)
