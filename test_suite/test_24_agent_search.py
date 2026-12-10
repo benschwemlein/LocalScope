@@ -203,3 +203,32 @@ def test_submit_with_no_valid_paths_falls_back_to_files_read(repo, monkeypatch):
     run = agent.run_agent("q", repo, "m", top_k=15, max_steps=3, log=lambda _: None)
     assert run.fallback and not run.submitted
     assert run.files == ["src/FineService.java"]
+
+
+@pytest.mark.parametrize("name, args, text, file_read", [
+    ("grep", {"pattern": "graceDays"}, "src/FineService.java:2: int graceDays = 3;", None),
+    ("grep", {"pattern": "absent"}, "no matches", None),
+    ("find_files", {"name": "loan"}, "src/LoanController.java", None),
+    ("find_files", {"name": "absent"}, "no files match", None),
+    ("read_file", {"path": "FineService.java", "start_line": 3}, "src/FineService.java\n3: }",
+     "src/FineService.java"),
+    ("read_file", {"path": "absent.java"}, "no such file: absent.java", None),
+])
+def test_what_the_model_reads_back(repo, name, args, text, file_read):
+    reply = agent._TOOL_HANDLERS[name](repo, args)
+    assert reply.text == text
+    assert reply.file_read == file_read
+    assert reply.event["tool"] == name
+
+
+def test_unknown_tool_is_reported_to_the_model(repo, monkeypatch):
+    seen = []
+
+    def chat(model, messages, think, tools):
+        seen.append(messages[-1]["content"])
+        return _call("delete_everything") if len(seen) == 1 else \
+            _call("submit", files=["src/FineService.java"])
+
+    monkeypatch.setattr(agent, "_chat", chat)
+    agent.run_agent("q", repo, "m", top_k=1, log=lambda _: None)
+    assert seen[1] == "unknown tool: delete_everything"

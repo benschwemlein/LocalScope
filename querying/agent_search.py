@@ -29,7 +29,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import requests
 
@@ -90,6 +90,9 @@ SEMANTIC_TOOL: dict[str, Any] = {"type": "function", "function": {
         "query": {"type": "string", "description": "What the code you want does or is about"},
     }, "required": ["query"]},
 }}
+
+# How the index's files are put to the agent; see run_agent.
+Seed = bool | Literal["verify", "trust"]
 
 # (path, preview) pairs, most similar first
 SemanticSearch = Callable[[str], list[tuple[str, str]]]
@@ -245,9 +248,85 @@ def _format_hits(hits: list[tuple[str, str]]) -> str:
         or "no results"
 
 
+@dataclass(frozen=True)
+class _ToolReply:
+    """What one tool call produced."""
+    text: str                   # what the model reads
+    event: dict[str, Any]       # for the trace
+    summary: str                # for the log
+    details: list[str] = field(default_factory=list)
+    file_read: str | None = None
+
+
+ToolHandler = Callable[[Repo, dict[str, Any]], _ToolReply]
+
+
+def _first_ten(files: list[str]) -> list[str]:
+    return files[:10] + ([f"... {len(files) - 10} more"] if len(files) > 10 else [])
+
+
+def _grep(repo: Repo, args: dict[str, Any]) -> _ToolReply:
+    pattern = args.get("pattern", "")
+    found = repo.grep(pattern)
+    lines, files = len(found.matches), found.files
+    more = " (truncated)" if found.truncated else ""
+    return _ToolReply(
+        text=str(found),
+        event={"tool": "grep", "pattern": pattern, "lines": lines, "files": files},
+        summary=f"  grep /{_short(pattern)}/ -> {lines} lines in {len(files)} files{more}",
+        details=_first_ten(files),
+    )
+
+
+def _find_files(repo: Repo, args: dict[str, Any]) -> _ToolReply:
+    needle = args.get("name", "")
+    files = repo.find_files(needle)
+    return _ToolReply(
+        text="\n".join(files) or "no files match",
+        event={"tool": "find_files", "name": needle, "files": files},
+        summary=f"  find_files \"{_short(needle)}\" -> {len(files)} paths",
+        details=_first_ten(files),
+    )
+
+
+def _read_file(repo: Repo, args: dict[str, Any]) -> _ToolReply:
+    path, first = args.get("path", ""), args.get("start_line", 1)
+    text = repo.read_file(path, first)
+    rel = repo.resolve(path)
+    if rel:
+        total = len(repo.files[rel].splitlines())
+        start = max(1, int(first or 1))
+        summary = f"  read_file {rel} lines {start}-{min(total, start + READ_LINES - 1)} of {total}"
+    else:
+        summary = f"  read_file {path} -> no such file"
+    return _ToolReply(
+        text=text,
+        event={"tool": "read_file", "path": rel or path, "start_line": first, "found": bool(rel)},
+        summary=summary,
+        file_read=rel,
+    )
+
+
+def _unknown_tool(name: str, args: dict[str, Any]) -> _ToolReply:
+    return _ToolReply(
+        text=f"unknown tool: {name}",
+        event={"tool": name, "args": args},
+        summary=f"  {name} -> unknown tool",
+    )
+
+
+# The tools that only look at the repository. submit and semantic_search also
+# need the run itself, so run_agent handles those.
+_TOOL_HANDLERS: dict[str, ToolHandler] = {
+    "grep": _grep,
+    "find_files": _find_files,
+    "read_file": _read_file,
+}
+
+
 def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
               max_steps: int = 25, think: bool | None = False,
-              semantic: SemanticSearch | None = None, seed: bool | str = False,
+              semantic: SemanticSearch | None = None, seed: Seed = False,
               log=print) -> AgentRun:
     """Let `model` search `repo` for files relevant to `question`.
 
@@ -371,46 +450,18 @@ def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
                          f"done: {len(run.files)} files, {run.tool_calls} tool calls, {run.seconds:.1f}s")
                     return run
 
-                event, details = None, []
-                if name == "grep":
-                    pattern = args.get("pattern", "")
-                    grep = repo.grep(pattern)
-                    result = str(grep)
-                    files = grep.files
-                    more = " (truncated)" if grep.truncated else ""
-                    summary = f"  grep /{_short(pattern)}/ -> {len(grep.matches)} lines in {len(files)} files{more}"
-                    event = {"tool": "grep", "pattern": pattern, "lines": len(grep.matches), "files": files}
-                    details = files[:10] + ([f"... {len(files) - 10} more"] if len(files) > 10 else [])
-                elif name == "find_files":
-                    needle = args.get("name", "")
-                    found = repo.find_files(needle)
-                    result = "\n".join(found) or "no files match"
-                    summary = f"  find_files \"{_short(needle)}\" -> {len(found)} paths"
-                    event = {"tool": "find_files", "name": needle, "files": found}
-                    details = found[:10] + ([f"... {len(found) - 10} more"] if len(found) > 10 else [])
-                elif name == "semantic_search" and semantic:
-                    result = _format_hits(index_query(str(args.get("query", "")), "tool", step + 1))
-                elif name == "read_file":
-                    path, first = args.get("path", ""), args.get("start_line", 1)
-                    result = repo.read_file(path, first)
-                    rel = repo.resolve(path)
-                    if rel and rel not in read_order:
-                        read_order.append(rel)
-                    if rel:
-                        total = len(repo.files[rel].splitlines())
-                        f0 = max(1, int(first or 1))
-                        summary = f"  read_file {rel} lines {f0}-{min(total, f0 + READ_LINES - 1)} of {total}"
-                    else:
-                        summary = f"  read_file {path} -> no such file"
-                    event = {"tool": "read_file", "path": rel or path, "start_line": first, "found": bool(rel)}
-                else:
-                    result = f"unknown tool: {name}"
-                    summary = f"  {name} -> unknown tool"
-                    event = {"tool": name, "args": args}
-                if event is not None:
-                    event.update(step=step + 1, event="tool", ms=round((time.monotonic() - t0) * 1000))
-                    note(event, summary, details)
-                messages.append({"role": "tool", "tool_name": name, "content": result})
+                if name == "semantic_search" and semantic:
+                    hits = index_query(str(args.get("query", "")), "tool", step + 1)
+                    messages.append({"role": "tool", "tool_name": name, "content": _format_hits(hits)})
+                    continue
+
+                handler = _TOOL_HANDLERS.get(name)
+                reply = handler(repo, args) if handler else _unknown_tool(name, args)
+                if reply.file_read and reply.file_read not in read_order:
+                    read_order.append(reply.file_read)
+                note({**reply.event, "step": step + 1, "event": "tool",
+                      "ms": round((time.monotonic() - t0) * 1000)}, reply.summary, reply.details)
+                messages.append({"role": "tool", "tool_name": name, "content": reply.text})
     except (requests.RequestException, KeyError, ValueError) as e:
         run.error = str(e)
         log(f"[agent_search] {model} failed: {e}")
