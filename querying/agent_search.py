@@ -324,7 +324,7 @@ _TOOL_HANDLERS: dict[str, ToolHandler] = {
 }
 
 
-def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
+def run_agent(question: str, repo: Repo, model: str, *, top_k: int = 10,
               max_steps: int = 25, think: bool | None = False,
               semantic: SemanticSearch | None = None, seed: Seed = False,
               log: LogFn = print) -> AgentRun:

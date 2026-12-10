@@ -148,6 +148,7 @@ def index_repo_incremental(
     repo_root: str,
     index_dir: str | None = None,
     collection_name: str | None = None,
+    *,
     index_exts: set[str] | None = None,
     excluded_dirs: Set[str] | None = None,
     max_file_bytes: int = 500_000,
