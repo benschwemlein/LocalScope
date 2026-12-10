@@ -2,6 +2,7 @@
 Complete indexer with AST chunking and proper error handling.
 """
 
+import logging
 import os
 import re
 from collections.abc import Set
@@ -14,6 +15,8 @@ import time
 import config
 from callbacks import LogFn
 from indexing.ast_chunker import chunk_code_intelligently, chunk_text
+
+logger = logging.getLogger(__name__)
 
 # COMPLETE list of file extensions
 DEFAULT_INDEX_EXTS: set[str] = {
@@ -220,7 +223,8 @@ def chunk_file_intelligently(text: str, file_path: str, chars_per_chunk: int, ch
             final_chunks = []
             for i, chunk in enumerate(chunks):
                 if len(chunk) > chars_per_chunk:
-                    print(f"WARNING: Chunk {i} of {file_path} is {len(chunk)} chars (limit: {chars_per_chunk}), splitting...")
+                    logger.warning("Chunk %d of %s is %d chars (limit: %d), splitting...",
+                                   i, file_path, len(chunk), chars_per_chunk)
                     # Split this oversized chunk
                     split_chunks = chunk_text(chunk, chars_per_chunk, chunk_overlap)
                     final_chunks.extend(split_chunks)
@@ -229,7 +233,7 @@ def chunk_file_intelligently(text: str, file_path: str, chars_per_chunk: int, ch
             
             return final_chunks
         except Exception as e:
-            print(f"AST chunking failed for {file_path}: {e}")
+            logger.warning("AST chunking failed for %s: %s", file_path, e)
             return chunk_text(text, chars_per_chunk, chunk_overlap)
     else:
         return chunk_text(text, chars_per_chunk, chunk_overlap)

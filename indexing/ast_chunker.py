@@ -10,8 +10,11 @@ Supports two modes:
 """
 
 import ast
+import logging
 import os
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -74,14 +77,14 @@ class ASTChunker:
             try:
                 return self._chunk_with_astchunk(code, file_path, language)
             except Exception as e:
-                print(f"astchunk failed for {file_path}: {e}, falling back...")
+                logger.warning("astchunk failed for %s: %s, falling back...", file_path, e)
         
         # Fallback to Python AST for Python files
         if language == 'python':
             try:
                 return self._chunk_python_ast(code)
             except Exception as e:
-                print(f"Python AST chunking failed for {file_path}: {e}, using character-based...")
+                logger.warning("Python AST chunking failed for %s: %s, using character-based...", file_path, e)
         
         # Final fallback: character-based chunking
         return self._chunk_by_characters(code)
