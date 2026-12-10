@@ -1,3 +1,6 @@
-chromadb
-requests
-sentence-transformers  # optional: only needed with LCQ_RERANK_ENABLED=1
+# Same ranges as pyproject.toml, which test_27_requirements.py checks.
+chromadb>=1.0,<2
+ollama>=0.4,<1
+requests>=2.31,<3
+
+sentence-transformers>=3,<7  # optional: only needed with LCQ_RERANK_ENABLED=1

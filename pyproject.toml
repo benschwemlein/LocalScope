@@ -1,0 +1,31 @@
+[project]
+name = "localscope"
+version = "0.1.0"
+description = "Ask questions about a codebase with local models"
+requires-python = ">=3.11"
+dependencies = [
+    "chromadb>=1.0,<2",  # 1.0 made list_collections return Collection objects
+    "ollama>=0.4,<1",    # imported by chromadb's OllamaEmbeddingFunction
+    "requests>=2.31,<3",
+]
+
+[project.optional-dependencies]
+# LCQ_RERANK_ENABLED=1.
+rerank = ["sentence-transformers>=3,<7"]
+# Structure-aware chunking for Java, C# and TypeScript as well as Python.
+ast = ["astchunk>=0.1,<0.2"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4,<3",
+    "pytest>=8,<10",
+    "pyyaml>=6,<7",
+    "ruff>=0.17,<0.18",
+    "types-pyyaml",
+    "types-requests",
+]
+
+# Run from a checkout: the top-level names (config, gui, cli) are too generic
+# to install into site-packages.
+[tool.uv]
+package = false
