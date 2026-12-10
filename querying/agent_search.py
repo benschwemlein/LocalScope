@@ -119,6 +119,32 @@ file paths relative to the repository root, most relevant first, keeping
 unverified candidates at the end to fill the list."""
 
 
+@dataclass(frozen=True)
+class GrepMatch:
+    path: str
+    line_number: int
+    text: str
+
+    def __str__(self) -> str:
+        return f"{self.path}:{self.line_number}: {self.text}"
+
+
+@dataclass(frozen=True)
+class GrepResult:
+    matches: list[GrepMatch]
+    truncated: bool = False
+
+    @property
+    def files(self) -> list[str]:
+        """Each file with a match, once, in the order found."""
+        return list(dict.fromkeys(m.path for m in self.matches))
+
+    def __str__(self) -> str:
+        """The result as the model reads it."""
+        text = "\n".join(str(m) for m in self.matches) or "no matches"
+        return text + "\n(more matches truncated)" if self.truncated else text
+
+
 class Repo:
     """Read-only view of a repository, with the paths the agent may touch."""
 
@@ -153,24 +179,23 @@ class Repo:
         matches = [f for f in self.files if f.endswith("/" + p)]
         return matches[0] if len(matches) == 1 else None
 
-    def grep(self, pattern: str) -> str:
+    def grep(self, pattern: str) -> GrepResult:
         try:
             rx = re.compile(pattern, re.IGNORECASE)
         except re.error:
             rx = re.compile(re.escape(pattern), re.IGNORECASE)
-        out = []
+        matches: list[GrepMatch] = []
         for path, text in self.files.items():
             for n, line in enumerate(text.splitlines(), 1):
                 if rx.search(line):
-                    out.append(f"{path}:{n}: {line.strip()[:LINE_CHARS]}")
-                    if len(out) >= GREP_MAX_LINES:
-                        return "\n".join(out) + "\n(more matches truncated)"
-        return "\n".join(out) or "no matches"
+                    matches.append(GrepMatch(path, n, line.strip()[:LINE_CHARS]))
+                    if len(matches) >= GREP_MAX_LINES:
+                        return GrepResult(matches, truncated=True)
+        return GrepResult(matches)
 
-    def find_files(self, name: str) -> str:
+    def find_files(self, name: str) -> list[str]:
         needle = str(name).lower()
-        hits = [f for f in self.files if needle in f.lower()][:FIND_MAX]
-        return "\n".join(hits) or "no files match"
+        return [f for f in self.files if needle in f.lower()][:FIND_MAX]
 
     def read_file(self, path: str, start_line: int = 1) -> str:
         rel = self.resolve(path)
@@ -349,18 +374,17 @@ def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
                 event, details = None, []
                 if name == "grep":
                     pattern = args.get("pattern", "")
-                    result = repo.grep(pattern)
-                    hits = [] if result == "no matches" else \
-                        [l for l in result.splitlines() if l and not l.startswith("(more")]
-                    files = list(dict.fromkeys(l.split(":", 1)[0] for l in hits))
-                    more = " (truncated)" if "(more matches truncated)" in result else ""
-                    summary = f"  grep /{_short(pattern)}/ -> {len(hits)} lines in {len(files)} files{more}"
-                    event = {"tool": "grep", "pattern": pattern, "lines": len(hits), "files": files}
+                    grep = repo.grep(pattern)
+                    result = str(grep)
+                    files = grep.files
+                    more = " (truncated)" if grep.truncated else ""
+                    summary = f"  grep /{_short(pattern)}/ -> {len(grep.matches)} lines in {len(files)} files{more}"
+                    event = {"tool": "grep", "pattern": pattern, "lines": len(grep.matches), "files": files}
                     details = files[:10] + ([f"... {len(files) - 10} more"] if len(files) > 10 else [])
                 elif name == "find_files":
                     needle = args.get("name", "")
-                    result = repo.find_files(needle)
-                    found = [] if result == "no files match" else result.splitlines()
+                    found = repo.find_files(needle)
+                    result = "\n".join(found) or "no files match"
                     summary = f"  find_files \"{_short(needle)}\" -> {len(found)} paths"
                     event = {"tool": "find_files", "name": needle, "files": found}
                     details = found[:10] + ([f"... {len(found) - 10} more"] if len(found) > 10 else [])

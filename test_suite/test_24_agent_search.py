@@ -23,7 +23,7 @@ def repo(tmp_path):
 
 def test_git_and_binary_files_are_invisible(repo):
     assert set(repo.files) == {"src/FineService.java", "src/LoanController.java"}
-    assert "secret-branch" not in repo.grep("secret")
+    assert repo.grep("secret").matches == []
 
 
 def test_paths_outside_the_repo_cannot_be_read(repo):
@@ -32,11 +32,24 @@ def test_paths_outside_the_repo_cannot_be_read(repo):
 
 
 def test_grep_is_case_insensitive_and_reports_lines(repo):
-    assert "src/FineService.java:2:" in repo.grep("GRACEDAYS")
+    result = repo.grep("GRACEDAYS")
+    assert [(m.path, m.line_number) for m in result.matches] == [("src/FineService.java", 2)]
+    assert str(result) == "src/FineService.java:2: int graceDays = 3;"
 
 
 def test_bad_regex_falls_back_to_literal(repo):
-    assert repo.grep("FineService(") != "no matches"
+    assert repo.grep("FineService(").matches
+
+
+def test_grep_with_no_match_reads_as_no_matches(repo):
+    assert str(repo.grep("nothing has this")) == "no matches"
+
+
+def test_grep_stops_at_the_limit_and_says_so(repo, monkeypatch):
+    monkeypatch.setattr(agent, "GREP_MAX_LINES", 1)
+    result = repo.grep("class")
+    assert len(result.matches) == 1 and result.truncated
+    assert str(result).endswith("\n(more matches truncated)")
 
 
 def test_resolve_accepts_unique_suffix_and_dot_slash(repo):
