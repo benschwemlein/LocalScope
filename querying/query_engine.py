@@ -10,6 +10,7 @@ from chromadb.config import Settings
 import config  # note: import module, not constants
 from errors import EmbeddingError, IndexUnavailableError, QueryCancelledError
 from querying import agent_answer
+from querying.results import AgentResult, ChunkMetadata, QueryResult
 from querying.retrieval import LogFn, embed_text, retrieve_chunks
 
 
@@ -53,15 +54,15 @@ def _summarize_query(long_text: str, template: str, log: LogFn) -> str:
 
 def _chat_with_context(
     question: str,
-    docs,
-    metas,
+    docs: list[str],
+    metas: list[ChunkMetadata],
     template: str,
     log: LogFn,
     token_callback: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> str:
     context_parts = []
-    for i, (doc, meta) in enumerate(zip(docs, metas), 1):
+    for i, (doc, meta) in enumerate(zip(docs, metas, strict=True), 1):
         path = meta.get("source", meta.get("path", "<unknown>"))
         chunk_idx = meta.get("chunk_index", "?")
         header = f"[Snippet {i} from {path} chunk {chunk_idx}]"
@@ -163,7 +164,7 @@ def run_query(
     cancel_event: threading.Event | None = None,
     token_callback: Callable[[str], None] | None = None,
     step_callback: Callable[[int, str], None] | None = None,
-):
+) -> QueryResult:
     """
     Run a query against the ChromaDB index using Ollama embeddings and chat.
     """
@@ -205,7 +206,7 @@ def run_query(
     log(f"[query_engine] Using chat model: {config.CHAT_MODEL}")
     log(f"[query_engine] Using Ollama URL: {config.OLLAMA_URL}")
 
-    def _step(n: int, label: str):
+    def _step(n: int, label: str) -> None:
         if step_callback:
             step_callback(n, label)
 
@@ -253,7 +254,7 @@ def run_query(
     log(f"Retrieved {count} snippet chunks.")
 
     log("Using snippets from:")
-    for idx, (meta, dist, score) in enumerate(zip(metas, dists, scores), start=1):
+    for idx, (meta, dist, score) in enumerate(zip(metas, dists, scores, strict=True), start=1):
         # FIXED: Changed from "path" to "source" to match indexer metadata
         path = meta.get("source", meta.get("path", "<unknown>"))
         chunk_idx = meta.get("chunk_index", "?")
@@ -293,8 +294,17 @@ def run_query(
     }
 
 
-def _agent_answer(bug, question, collection, repo_root, chat_template, log,
-                  cancel_event, token_callback, step):
+def _agent_answer(
+    bug: str,
+    question: str,
+    collection: chromadb.Collection,
+    repo_root: str,
+    chat_template: str,
+    log: LogFn,
+    cancel_event: threading.Event | None,
+    token_callback: Callable[[str], None] | None,
+    step: Callable[[int, str], None],
+) -> AgentResult | None:
     """Answer from whole files chosen by the search agent (see agent_answer.py).
 
     Returns None if the agent found nothing, so run_query can fall back to

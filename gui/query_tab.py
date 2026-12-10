@@ -15,6 +15,7 @@ from config import (
     DEFAULT_MAX_DIRECT_EMBED_CHARS,
 )
 from querying.query_engine import run_query
+from querying.results import QueryResult
 
 
 def open_file_cross_platform(path: str):
@@ -450,7 +451,7 @@ class QueryTab(ttk.Frame):
             self.status_label.config(text="Failed")
             messagebox.showerror("Error", str(error))
 
-    def _on_query_done(self, result: dict, index_dir: str, repo_root: str):
+    def _on_query_done(self, result: QueryResult, index_dir: str, repo_root: str):
         self.progress["value"] = 0
         self.run_btn.config(state="normal")
         self.cancel_btn.config(state="disabled")

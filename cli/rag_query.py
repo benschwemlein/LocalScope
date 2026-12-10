@@ -104,6 +104,7 @@ def main():
         log=log,
     )
 
+    assert result["mode"] == "snippets", "agent mode needs a repo_root, and none was passed"
     metas   = result["metas"]
     docs    = result["docs"]
     scores  = result["scores"]
@@ -111,7 +112,7 @@ def main():
 
     if args.json_output:
         output = []
-        for meta, doc, score, dist in zip(metas, docs, scores, dists):
+        for meta, doc, score, dist in zip(metas, docs, scores, dists, strict=True):
             entry = {"source": meta.get("source", ""), "score": round(score, 1), "distance": dist}
             if not args.no_snippets:
                 entry["snippet"] = doc
@@ -120,7 +121,7 @@ def main():
         return
 
     print(f"\n=== RAG Results: {len(metas)} files ===\n")
-    for i, (meta, doc, score, dist) in enumerate(zip(metas, docs, scores, dists), 1):
+    for i, (meta, doc, score, dist) in enumerate(zip(metas, docs, scores, dists, strict=True), 1):
         source = meta.get("source", "<unknown>")
         chunk  = meta.get("chunk_index", "?")
         print(f"[{i:02d}] {score:5.1f}%  {source}  (chunk {chunk})")

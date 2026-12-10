@@ -16,8 +16,11 @@ On the private benchmark corpus this scored 0.88 answer accuracy against
 
 import os
 
+import chromadb
+
 import config
 from querying.agent_search import AgentRun, Repo, SemanticSearch, run_agent
+from querying.results import ChunkMetadata
 from querying.retrieval import LogFn, embed_text, retrieve_chunks
 
 
@@ -30,24 +33,28 @@ def _preview(chunk: str) -> str:
     return ""
 
 
-def index_search(collection, top_k: int = 10) -> SemanticSearch:
+def index_search(collection: chromadb.Collection, top_k: int = 10) -> SemanticSearch:
     """semantic(query) -> [(path, preview)] from the index, as run_query retrieves."""
     def semantic(query: str) -> list[tuple[str, str]]:
         embedding = embed_text(query, lambda _: None)
         if embedding is None:
             return []
         docs, metas, _ = retrieve_chunks(collection, query, embedding, top_k, log=lambda _: None)
-        return [(m.get("source", ""), _preview(d)) for d, m in zip(docs, metas)]
+        return [(m.get("source", ""), _preview(d)) for d, m in zip(docs, metas, strict=True)]
 
     return semantic
 
 
-def whole_files(repo_root: str, files: list[str], budget: int) -> tuple[list[str], list[dict], list[str]]:
+def whole_files(repo_root: str, files: list[str],
+                budget: int) -> tuple[list[str], list[ChunkMetadata], list[str]]:
     """Read `files` in order until `budget` characters; skip any that don't fit.
 
     Returns (docs, metas, skipped) in the shape _chat_with_context takes.
     """
-    docs, metas, skipped, used = [], [], [], 0
+    docs: list[str] = []
+    metas: list[ChunkMetadata] = []
+    skipped: list[str] = []
+    used = 0
     for rel in files:
         path = os.path.join(repo_root, rel)
         try:
@@ -65,7 +72,7 @@ def whole_files(repo_root: str, files: list[str], budget: int) -> tuple[list[str
     return docs, metas, skipped
 
 
-def find_files(question: str, collection, repo_root: str, log: LogFn = print) -> AgentRun:
+def find_files(question: str, collection: chromadb.Collection, repo_root: str, log: LogFn = print) -> AgentRun:
     """Run the trust-seeded search agent over `repo_root`."""
     model = config.AGENT_MODEL or config.CHAT_MODEL
     return run_agent(

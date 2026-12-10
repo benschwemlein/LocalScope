@@ -6,12 +6,15 @@ and agent_answer gives the search agent their files as a starting point.
 """
 
 import time
-from typing import Any, Callable
+from collections.abc import Sequence
+from typing import Any, Callable, cast
 
+import chromadb
 import requests
 
 import config  # note: import module, not constants
 from errors import NoResultsError
+from querying.results import ChunkMetadata, RetrievedChunk, RetrievedChunks
 
 LogFn = Callable[[str], Any]
 
@@ -53,16 +56,16 @@ def embed_text(text: str, log: LogFn) -> list[float] | None:
 
 
 def retrieve_chunks(
-    collection,
+    collection: chromadb.Collection,
     question: str,
     q_embedding: list[float],
     top_k: int,
     log: LogFn = print,
-) -> tuple[list[str], list[dict], list[float]]:
+) -> RetrievedChunks:
     """
     The retrieval stage of run_query: at most top_k chunks, one per file.
 
-    Returns (docs, metas, distances), best first. Distances are always
+    Returns the chunks best first. Distances are always
     lower-is-better. Without reranking they are the embedding distances; with
     reranking they are negated cross-encoder scores, and with a second round
     they are fused rank positions, so callers ranking or normalising by
@@ -73,13 +76,14 @@ def retrieve_chunks(
     # files; reranking fetches wider still so it has something to reorder.
     pool = max(top_k * 3, config.RERANK_POOL) if rerank else top_k * 3
 
+    query_embeddings: list[Sequence[float] | Sequence[int]] = [q_embedding]
     res = collection.query(
-        query_embeddings=[q_embedding],
+        query_embeddings=query_embeddings,
         n_results=pool,
         include=["documents", "metadatas", "distances"],
     )
     docs = (res.get("documents") or [[]])[0]
-    metas = (res.get("metadatas") or [[]])[0]
+    metas = cast(list[ChunkMetadata], (res.get("metadatas") or [[]])[0])
     dists = (res.get("distances") or [[]])[0]
 
     if not docs:
@@ -101,12 +105,12 @@ def retrieve_chunks(
     # Deduplicate by source file — keep only the best-scoring chunk per file.
     # This prevents one large file from flooding all top-k slots.
     seen_sources: set[str] = set()
-    deduped: list[tuple] = []
-    for doc, meta, dist in zip(docs, metas, dists):
+    deduped: list[RetrievedChunk] = []
+    for doc, meta, dist in zip(docs, metas, dists, strict=True):
         source = meta.get("source", "")
         if source not in seen_sources:
             seen_sources.add(source)
-            deduped.append((doc, meta, dist))
+            deduped.append(RetrievedChunk(doc, meta, dist))
         if len(deduped) == top_k:
             break
 
@@ -120,8 +124,8 @@ def retrieve_chunks(
         log(f"[query_engine] Second round ({config.SECOND_ROUND}) searched "
             f"{terms} in {time.monotonic() - start:.2f}s")
 
-    return (
-        [r[0] for r in deduped],
-        [r[1] for r in deduped],
-        [r[2] for r in deduped],
+    return RetrievedChunks(
+        [chunk.text for chunk in deduped],
+        [chunk.metadata for chunk in deduped],
+        [chunk.distance for chunk in deduped],
     )

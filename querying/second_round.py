@@ -28,10 +28,13 @@ to the repository on disk and sees exactly the files the index holds.
 import json
 import math
 import re
+from typing import cast
 
+import chromadb
 import requests
 
 import config
+from querying.results import ChunkMetadata, RetrievedChunk
 
 RRF_K = 60
 
@@ -65,10 +68,10 @@ def _is_code_identifier(token: str) -> bool:
 class _IndexSearch:
     """Substring search over one collection's chunk text, with file counts."""
 
-    def __init__(self, collection):
+    def __init__(self, collection: chromadb.Collection):
         self.collection = collection
         self._term_files: dict[str, dict[str, list[str]]] = {}
-        metas = collection.get(include=["metadatas"])["metadatas"]
+        metas = collection.get(include=["metadatas"])["metadatas"] or []
         self.n_files = len({m.get("source", "") for m in metas}) or 1
 
     def files_with(self, term: str) -> dict[str, list[str]]:
@@ -78,7 +81,8 @@ class _IndexSearch:
                 where_document={"$contains": term}, include=["metadatas"]
             )
             files: dict[str, list[str]] = {}
-            for cid, meta in zip(res["ids"], res["metadatas"]):
+            metas = cast(list[ChunkMetadata], res["metadatas"])
+            for cid, meta in zip(res["ids"], metas, strict=True):
                 files.setdefault(meta.get("source", ""), []).append(cid)
             self._term_files[term] = files
         return self._term_files[term]
@@ -98,7 +102,7 @@ class _IndexSearch:
 _searches: dict[int, tuple[object, _IndexSearch]] = {}
 
 
-def _search_for(collection) -> _IndexSearch:
+def _search_for(collection: chromadb.Collection) -> _IndexSearch:
     entry = _searches.get(id(collection))
     if entry is None or entry[0] is not collection:
         entry = (collection, _IndexSearch(collection))
@@ -169,18 +173,18 @@ def llm_terms(question: str, seed_docs: list[str], search: _IndexSearch, n: int,
     return terms[:n]
 
 
-def second_round(collection, question: str, round1: list[tuple], top_k: int,
-                 mode: str, log=print) -> tuple[list[tuple], list[str]]:
+def second_round(collection: chromadb.Collection, question: str, round1: list[RetrievedChunk],
+                 top_k: int, mode: str, log=print) -> tuple[list[RetrievedChunk], list[str]]:
     """
     Fuse a vocabulary-driven second round into round1.
 
-    round1 is the first round's (doc, meta, dist) list, best first, one per
+    round1 is the first round's chunks, best first, one per
     file. Returns the fused list of at most top_k entries in the same shape,
     and the terms searched. Distances in the result are rank-based and
     lower-is-better.
     """
     search = _search_for(collection)
-    seed_docs = [r[0] for r in round1[: config.SECOND_ROUND_SEED_CHUNKS]]
+    seed_docs = [chunk.text for chunk in round1[: config.SECOND_ROUND_SEED_CHUNKS]]
     n = config.SECOND_ROUND_TERMS
 
     if mode == "llm":
@@ -202,7 +206,7 @@ def second_round(collection, question: str, round1: list[tuple], top_k: int,
                 hits[cid] = hits.get(cid, 0) + 1
     round2 = sorted(file_score, key=lambda s: (-file_score[s], s))[: top_k * 2]
 
-    round1_sources = [r[1].get("source", "") for r in round1]
+    round1_sources = [chunk.metadata.get("source", "") for chunk in round1]
     fused: dict[str, float] = {}
     for ranking in (round1_sources, round2):
         for rank, source in enumerate(ranking):
@@ -210,16 +214,17 @@ def second_round(collection, question: str, round1: list[tuple], top_k: int,
     order = sorted(fused, key=lambda s: -fused[s])[:top_k]
 
     # Round-1 files keep their chunk; new files get the chunk matching most terms.
-    by_source = {r[1].get("source", ""): r for r in round1}
+    by_source = {chunk.metadata.get("source", ""): chunk for chunk in round1}
     missing = [s for s in order if s not in by_source]
     if missing:
         best_ids = [max(hits, key=hits.__getitem__) for hits in (file_chunks[s] for s in missing)]
         got = collection.get(ids=best_ids, include=["documents", "metadatas"])
-        for doc, meta in zip(got["documents"], got["metadatas"]):
-            by_source[meta.get("source", "")] = (doc, meta, 0.0)
+        metas = cast(list[ChunkMetadata], got["metadatas"])
+        for doc, meta in zip(got["documents"] or [], metas, strict=True):
+            by_source[meta.get("source", "")] = RetrievedChunk(doc, meta, 0.0)
 
     result = [
-        (by_source[s][0], by_source[s][1], float(rank))
+        by_source[s]._replace(distance=float(rank))
         for rank, s in enumerate(order)
         if s in by_source
     ]

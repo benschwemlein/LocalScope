@@ -9,6 +9,7 @@ import pytest
 
 import config
 import querying.second_round as sr
+from querying.results import RetrievedChunk
 
 
 class FakeCollection:
@@ -52,7 +53,7 @@ def fresh_cache(monkeypatch):
 
 
 def _round1(sources):
-    return [(CHUNKS[c][1], {"source": CHUNKS[c][0]}, float(i))
+    return [RetrievedChunk(CHUNKS[c][1], {"source": CHUNKS[c][0]}, float(i))
             for i, c in enumerate(sources)]
 
 
