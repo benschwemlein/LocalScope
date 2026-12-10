@@ -9,9 +9,8 @@ Supports two modes:
 2. Fallback Python-only AST chunking using Python's built-in ast module
 """
 
-import os
 import ast
-from typing import List, Optional, Tuple
+import os
 from dataclasses import dataclass
 
 
@@ -22,8 +21,8 @@ class CodeChunk:
     start_line: int
     end_line: int
     chunk_type: str  # 'function', 'class', 'method', 'module', 'fragment'
-    name: Optional[str] = None
-    parent_context: Optional[str] = None
+    name: str | None = None
+    parent_context: str | None = None
 
 
 class ASTChunker:
@@ -51,7 +50,7 @@ class ASTChunker:
         except ImportError:
             return False
     
-    def chunk_code(self, code: str, file_path: str, language: Optional[str] = None) -> List[str]:
+    def chunk_code(self, code: str, file_path: str, language: str | None = None) -> list[str]:
         """
         Chunk code intelligently based on its structure.
         
@@ -112,7 +111,7 @@ class ASTChunker:
         
         return ext_to_lang.get(ext, 'unknown')
     
-    def _chunk_with_astchunk(self, code: str, file_path: str, language: str) -> List[str]:
+    def _chunk_with_astchunk(self, code: str, file_path: str, language: str) -> list[str]:
         """Chunk using the astchunk library."""
         from astchunk import ASTChunkBuilder
         
@@ -149,7 +148,7 @@ class ASTChunker:
         
         return result_chunks
     
-    def _chunk_python_ast(self, code: str) -> List[str]:
+    def _chunk_python_ast(self, code: str) -> list[str]:
         """
         Chunk Python code using Python's built-in AST module.
         Extracts top-level functions and classes as chunks.
@@ -211,7 +210,7 @@ class ASTChunker:
         
         return final_chunks
     
-    def _chunk_class(self, class_node: ast.ClassDef, code_lines: List[str]) -> List[str]:
+    def _chunk_class(self, class_node: ast.ClassDef, code_lines: list[str]) -> list[str]:
         """
         Chunk a class by extracting each method separately.
         Enforces strict size limits.
@@ -251,7 +250,7 @@ class ASTChunker:
         
         return chunks
     
-    def _extract_node_content(self, node: ast.AST, code_lines: List[str]) -> str:
+    def _extract_node_content(self, node: ast.AST, code_lines: list[str]) -> str:
         """Extract the source code for an AST node."""
         if not hasattr(node, 'lineno') or not hasattr(node, 'end_lineno'):
             return ""
@@ -264,7 +263,7 @@ class ASTChunker:
         
         return ''.join(code_lines[start_line:end_line])
     
-    def _chunk_by_characters(self, text: str) -> List[str]:
+    def _chunk_by_characters(self, text: str) -> list[str]:
         """
         Fallback: Simple character-based chunking with overlap.
         This is the original chunking strategy.
@@ -290,7 +289,7 @@ def chunk_code_intelligently(
     file_path: str,
     max_chunk_size: int = 1200,
     chunk_overlap: int = 200
-) -> List[str]:
+) -> list[str]:
     """
     Convenience function for chunking code.
     
@@ -311,7 +310,7 @@ def chunk_code_intelligently(
 
 
 # For backward compatibility
-def chunk_text(text: str, max_len: int, overlap: int) -> List[str]:
+def chunk_text(text: str, max_len: int, overlap: int) -> list[str]:
     """
     Original character-based chunking (kept for non-code files).
     """

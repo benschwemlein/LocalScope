@@ -20,6 +20,7 @@ Modes (config.HYDE_MODE):
 import requests
 
 import config
+from callbacks import LogFn
 
 PROMPT = """You are helping search a codebase. Write a short code snippet that
 would plausibly appear in the code that answers the question below: the
@@ -30,7 +31,7 @@ codebase. Output only code, at most about 30 lines, no explanation.
 Question: {question}"""
 
 
-def hypothetical_snippet(question: str, log=print) -> str:
+def hypothetical_snippet(question: str, log: LogFn = print) -> str:
     """The model's guess at the code that answers `question`, or "" on failure."""
     hint = f"The codebase is: {config.HYDE_HINT}\n" if config.HYDE_HINT else ""
     try:
@@ -47,7 +48,7 @@ def hypothetical_snippet(question: str, log=print) -> str:
             timeout=120,
         )
         resp.raise_for_status()
-        text = resp.json()["message"]["content"].strip()
+        text: str = resp.json()["message"]["content"].strip()
     except (requests.RequestException, KeyError, ValueError) as e:
         log(f"[hyde] snippet generation failed, embedding the question instead: {e}")
         return ""
@@ -59,7 +60,7 @@ def hypothetical_snippet(question: str, log=print) -> str:
 
 
 def text_to_embed(question: str, mode: str | None = None, snippet: str | None = None,
-                  log=print) -> str:
+                  log: LogFn = print) -> str:
     """What to embed for `question` under `mode` (default config.HYDE_MODE).
 
     Pass `snippet` to reuse an already generated guess.

@@ -6,7 +6,7 @@ Uses thread pool for parallel file processing.
 import hashlib
 import os
 import time
-from collections.abc import Callable, Set
+from collections.abc import Set
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
@@ -15,6 +15,7 @@ from chromadb.api.types import Metadata
 from chromadb.config import Settings
 
 import config
+from callbacks import LogFn, ProgressFn
 from indexing.ast_chunker import chunk_text
 from indexing.embedding import make_embedding_function
 from indexing.indexer import (
@@ -157,8 +158,8 @@ def index_repo_incremental(
     force_full_reindex: bool = False,
     num_workers: int = 2,  # 2 is safe with mxbai-embed-large; 4 deadlocks Ollama
     verbose: bool = False,  # NEW: Show individual file progress
-    progress_callback: Callable[[int, int], None] | None = None,  # (files_done, files_total)
-    log: Callable[[str], object] = print,
+    progress_callback: ProgressFn | None = None,
+    log: LogFn = print,
 ) -> None:
     """
     Index repository incrementally with parallel processing.

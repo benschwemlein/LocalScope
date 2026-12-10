@@ -19,9 +19,10 @@ import os
 import chromadb
 
 import config
+from callbacks import LogFn
 from querying.agent_search import AgentRun, Repo, SemanticSearch, run_agent
 from querying.results import ChunkMetadata
-from querying.retrieval import LogFn, embed_text, retrieve_chunks
+from querying.retrieval import embed_text, retrieve_chunks
 
 
 def _preview(chunk: str) -> str:
@@ -72,7 +73,8 @@ def whole_files(repo_root: str, files: list[str],
     return docs, metas, skipped
 
 
-def find_files(question: str, collection: chromadb.Collection, repo_root: str, log: LogFn = print) -> AgentRun:
+def find_files(question: str, collection: chromadb.Collection, repo_root: str,
+               log: LogFn = print) -> AgentRun:
     """Run the trust-seeded search agent over `repo_root`."""
     model = config.AGENT_MODEL or config.CHAT_MODEL
     return run_agent(

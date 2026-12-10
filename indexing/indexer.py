@@ -12,6 +12,7 @@ import chromadb.utils.embedding_functions as embedding_functions
 import time
 
 import config
+from callbacks import LogFn
 from indexing.ast_chunker import chunk_code_intelligently, chunk_text
 
 # COMPLETE list of file extensions
@@ -127,7 +128,8 @@ def is_valid_chunk(chunk: str, max_length: int = 8000) -> tuple[bool, str]:
     return True, "valid"
 
 
-def embed_text_with_retry(text: str, max_retries: int = 2, retry_delay: float = 1.0, log=print):
+def embed_text_with_retry(text: str, max_retries: int = 2, retry_delay: float = 1.0,
+                          log: LogFn = print) -> list[float] | None:
     """Call Ollama embedding with retry logic."""
     text = sanitize_chunk(text)
     
@@ -145,7 +147,7 @@ def embed_text_with_retry(text: str, max_retries: int = 2, retry_delay: float = 
             
             if resp.status_code == 200:
                 data = resp.json()
-                embedding = data.get("embedding")
+                embedding: list[float] | None = data.get("embedding")
                 if embedding:
                     return embedding
                 else:
@@ -244,8 +246,8 @@ def index_repo(
     chunk_overlap: int = CHUNK_OVERLAP,
     use_ast_chunking: bool = True,
     skip_problematic_files: bool = True,
-    log=print,
-):
+    log: LogFn = print,
+) -> None:
     """Index repository with AST chunking."""
     repo_root = os.path.abspath(repo_root)
     index_dir = index_dir or config.DEFAULT_INDEX_DIR

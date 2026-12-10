@@ -28,12 +28,14 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 import requests
 
 import config
+from callbacks import LogFn
 
 MAX_FILE_BYTES = 500_000
 GREP_MAX_LINES = 40
@@ -218,11 +220,12 @@ class AgentRun:
     error: str = ""
     # One dict per event, in order: model turns, tool calls (with arguments
     # and a result summary) and index queries. Also streamed to `log`.
-    trace: list[dict] = field(default_factory=list)
+    trace: list[dict[str, Any]] = field(default_factory=list)
 
 
-def _chat(model: str, messages: list, think: bool | None, tools: list) -> dict:
-    payload = {
+def _chat(model: str, messages: list[dict[str, Any]], think: bool | None,
+          tools: list[dict[str, Any]]) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "tools": tools,
@@ -236,7 +239,8 @@ def _chat(model: str, messages: list, think: bool | None, tools: list) -> dict:
         payload["think"] = think
     resp = requests.post(f"{config.OLLAMA_URL.rstrip('/')}/api/chat", json=payload, timeout=600)
     resp.raise_for_status()
-    return resp.json()["message"]
+    message: dict[str, Any] = resp.json()["message"]
+    return message
 
 
 def _format_hits(hits: list[tuple[str, str]]) -> str:
@@ -323,7 +327,7 @@ _TOOL_HANDLERS: dict[str, ToolHandler] = {
 def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
               max_steps: int = 25, think: bool | None = False,
               semantic: SemanticSearch | None = None, seed: Seed = False,
-              log=print) -> AgentRun:
+              log: LogFn = print) -> AgentRun:
     """Let `model` search `repo` for files relevant to `question`.
 
     With `semantic`, the agent also has a semantic_search tool. `seed` puts
@@ -336,7 +340,7 @@ def run_agent(question: str, repo: Repo, model: str, top_k: int = 10,
     nudged = False
     start = time.monotonic()
 
-    def note(event: dict, line: str, details=()) -> None:
+    def note(event: dict[str, Any], line: str, details: Sequence[str] = ()) -> None:
         event["t"] = round(time.monotonic() - start, 1)
         run.trace.append(event)
         log(f"[agent {event['t']:6.1f}s] {line}")

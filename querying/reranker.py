@@ -12,15 +12,19 @@ recall above what the candidate pool contains.
 """
 
 import threading
+from typing import TYPE_CHECKING
 
 import config
 
-_model = None
+if TYPE_CHECKING:
+    from sentence_transformers import CrossEncoder
+
+_model: "CrossEncoder | None" = None
 _model_key: tuple[str, str] | None = None
 _lock = threading.Lock()
 
 
-def _get_model():
+def _get_model() -> "CrossEncoder":
     """Load the cross-encoder once per (model, device) and reuse it."""
     global _model, _model_key
     key = (config.RERANK_MODEL, config.RERANK_DEVICE)

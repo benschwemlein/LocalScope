@@ -1,17 +1,17 @@
 import os
 import json
 import threading
-from typing import Callable
 
 import requests
 import chromadb
 from chromadb.config import Settings
 
 import config  # note: import module, not constants
+from callbacks import LogFn, StepFn, TokenFn
 from errors import EmbeddingError, IndexUnavailableError, QueryCancelledError
 from querying import agent_answer
 from querying.results import AgentResult, ChunkMetadata, QueryResult
-from querying.retrieval import LogFn, embed_text, retrieve_chunks
+from querying.retrieval import embed_text, retrieve_chunks
 
 
 def _summarize_query(long_text: str, template: str, log: LogFn) -> str:
@@ -47,7 +47,7 @@ def _summarize_query(long_text: str, template: str, log: LogFn) -> str:
         log(f"[summarize_query] Could not parse JSON: {e}")
         return long_text
 
-    summary = data["message"]["content"].strip()
+    summary: str = data["message"]["content"].strip()
     log(f"[query_engine] Summarized question to {len(summary)} chars for embedding.")
     return summary
 
@@ -58,7 +58,7 @@ def _chat_with_context(
     metas: list[ChunkMetadata],
     template: str,
     log: LogFn,
-    token_callback: Callable[[str], None] | None = None,
+    token_callback: TokenFn | None = None,
     cancel_event: threading.Event | None = None,
 ) -> str:
     context_parts = []
@@ -98,8 +98,8 @@ def _chat_with_context(
         resp.raise_for_status()
 
     if token_callback is None:
-        data = resp.json()
-        return data["message"]["content"].strip()
+        answer: str = resp.json()["message"]["content"].strip()
+        return answer
 
     # Streaming: yield tokens to callback, check cancel between each
     full_text: list[str] = []
@@ -162,8 +162,8 @@ def run_query(
     chat_template: str = "",
     log: LogFn = print,
     cancel_event: threading.Event | None = None,
-    token_callback: Callable[[str], None] | None = None,
-    step_callback: Callable[[int, str], None] | None = None,
+    token_callback: TokenFn | None = None,
+    step_callback: StepFn | None = None,
 ) -> QueryResult:
     """
     Run a query against the ChromaDB index using Ollama embeddings and chat.
@@ -302,8 +302,8 @@ def _agent_answer(
     chat_template: str,
     log: LogFn,
     cancel_event: threading.Event | None,
-    token_callback: Callable[[str], None] | None,
-    step: Callable[[int, str], None],
+    token_callback: TokenFn | None,
+    step: StepFn,
 ) -> AgentResult | None:
     """Answer from whole files chosen by the search agent (see agent_answer.py).
 

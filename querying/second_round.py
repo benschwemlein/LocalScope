@@ -34,6 +34,7 @@ import chromadb
 import requests
 
 import config
+from callbacks import LogFn
 from querying.results import ChunkMetadata, RetrievedChunk
 
 RRF_K = 60
@@ -133,7 +134,7 @@ _LLM_SCHEMA = {
 
 
 def llm_terms(question: str, seed_docs: list[str], search: _IndexSearch, n: int,
-              log=print) -> list[str]:
+              log: LogFn = print) -> list[str]:
     snippets = "\n\n".join(f"--- snippet {i} ---\n{d}" for i, d in enumerate(seed_docs, 1))
     prompt = (
         "You are helping search a codebase for everything relevant to a question.\n\n"
@@ -174,7 +175,7 @@ def llm_terms(question: str, seed_docs: list[str], search: _IndexSearch, n: int,
 
 
 def second_round(collection: chromadb.Collection, question: str, round1: list[RetrievedChunk],
-                 top_k: int, mode: str, log=print) -> tuple[list[RetrievedChunk], list[str]]:
+                 top_k: int, mode: str, log: LogFn = print) -> tuple[list[RetrievedChunk], list[str]]:
     """
     Fuse a vocabulary-driven second round into round1.
 

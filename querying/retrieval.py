@@ -7,16 +7,15 @@ and agent_answer gives the search agent their files as a starting point.
 
 import time
 from collections.abc import Sequence
-from typing import Any, Callable, cast
+from typing import cast
 
 import chromadb
 import requests
 
 import config  # note: import module, not constants
+from callbacks import LogFn
 from errors import NoResultsError
 from querying.results import ChunkMetadata, RetrievedChunk, RetrievedChunks
-
-LogFn = Callable[[str], Any]
 
 
 def embed_text(text: str, log: LogFn) -> list[float] | None:
@@ -52,7 +51,8 @@ def embed_text(text: str, log: LogFn) -> list[float] | None:
         log(f"[embed_text] No 'embeddings' field in response: {data}")
         return None
 
-    return embeddings[0]
+    vector: list[float] = embeddings[0]
+    return vector
 
 
 def retrieve_chunks(
